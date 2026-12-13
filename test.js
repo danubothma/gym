@@ -1,0 +1,75 @@
+// Self-check for logic.js: node test.js
+const assert = require('assert');
+const L = require('./logic.js');
+
+const bench = { id: 'b', name: 'Bench', kind: 'strength', inc: 2.5, rest: 165, countWarm: false };
+const db = { id: 'd', name: 'DB curl', kind: 'strength', inc: 1, rest: 90, countWarm: true };
+const item = { exId: 'b', sets: 3, repMin: 8, repMax: 10, rest: 165, warmups: [{ pct: 50, reps: 10 }, { pct: 75, reps: 5 }] };
+const set = (kg, reps, tag = 'work') => ({ kg, reps, tag, done: true });
+const wk = (start, sets, exId = 'b') => ({ id: 'w' + start, start, end: start + 3600e3, entries: [{ exId, sets }] });
+
+// rounding
+assert.strictEqual(L.round(31.2), 30);
+assert.strictEqual(L.round(33.7), 32.5);
+
+// no history: zero weight, rep min, warm-ups planned
+let s = { exercises: [bench], workouts: [] };
+let e = L.prefill(s, item, bench);
+assert.strictEqual(e.sets.length, 5);
+assert.deepStrictEqual(e.sets.map(x => x.tag), ['warm', 'warm', 'work', 'work', 'work']);
+assert.strictEqual(e.sets[2].reps, 8);
+
+// missed top of range: same weight, last reps carried
+s.workouts = [wk(1000, [set(20, 10, 'warm'), set(60, 10), set(60, 9), set(60, 8)])];
+e = L.prefill(s, item, bench);
+assert.strictEqual(e.up, false);
+assert.deepStrictEqual(e.sets.map(x => x.kg), [30, 45, 60, 60, 60]);
+assert.deepStrictEqual(e.sets.slice(2).map(x => x.reps), [10, 9, 8]);
+
+// hit top on every set: +2.5, reps reset to min, warm-ups follow (50% of 62.5 = 31.25 -> 32.5)
+s.workouts.push(wk(2000, [set(60, 10), set(60, 10), set(60, 11)]));
+e = L.prefill(s, item, bench);
+assert.strictEqual(e.up, true);
+assert.deepStrictEqual(e.sets.map(x => x.kg), [32.5, 47.5, 62.5, 62.5, 62.5]);
+assert.strictEqual(e.sets[2].reps, 8);
+
+// unfinished sets and drop sets don't trigger the bump
+s.workouts.push(wk(3000, [set(62.5, 10), set(62.5, 10), { kg: 62.5, reps: 10, tag: 'work', done: false }]));
+assert.strictEqual(L.suggest(s, item, bench).up, false);
+
+// warm-ups ignored for records unless the exercise counts them
+s = { exercises: [bench], workouts: [wk(1000, [set(100, 1, 'warm'), set(60, 8)])] };
+assert.strictEqual(L.records(s, bench).maxKg, 60);
+s = { exercises: [db], workouts: [wk(1000, [set(20, 1, 'warm'), set(14, 10)], 'd')] };
+assert.strictEqual(L.records(s, db).maxKg, 20);
+
+// PRs: none on first time; heavier or better e1RM beats history and earlier sets today
+s = { exercises: [bench], workouts: [] };
+let entry = { exId: 'b', sets: [set(60, 8)] };
+assert.strictEqual(L.isPR(s, bench, entry, entry.sets[0]), false);
+s.workouts = [wk(1000, [set(60, 8)])];
+entry = { exId: 'b', sets: [set(60, 8), set(62.5, 5), set(62.5, 5), set(60, 9)] };
+assert.strictEqual(L.isPR(s, bench, entry, entry.sets[0]), false);
+assert.strictEqual(L.isPR(s, bench, entry, entry.sets[1]), true);
+assert.strictEqual(L.isPR(s, bench, entry, entry.sets[2]), false);
+assert.strictEqual(L.isPR(s, bench, entry, entry.sets[3]), true); // 60x9 e1RM 78 > 62.5x5 72.9
+
+// volume counts done, counted sets only
+const w = { entries: [{ exId: 'b', sets: [set(20, 10, 'warm'), set(60, 8), { kg: 60, reps: 8, tag: 'work', done: false }] }] };
+assert.strictEqual(L.volume(w, { b: bench }), 480);
+
+// week: Monday start
+const sat = new Date(2026, 11, 12, 10).getTime(), mon = new Date(2026, 11, 7, 10).getTime(), prevSun = new Date(2026, 11, 6, 10).getTime();
+assert.deepStrictEqual(L.weekCounts([wk(mon, []), wk(sat, []), wk(prevSun, [])], new Date(2026, 11, 13, 12).getTime()), [1, 0, 0, 0, 0, 1, 0]);
+
+// cardio entry
+const tm = { id: 't', name: 'Treadmill', kind: 'cardio', inc: 0 };
+assert.ok(L.prefill({ workouts: [] }, { exId: 't', sets: 0 }, tm).cardio);
+
+// restore guard
+assert.ok(L.validate(L.fresh()));
+assert.ok(!L.validate({ exercises: [] }));
+assert.ok(!L.validate(null));
+assert.ok(L.starter().length >= 40);
+
+console.log('all logic checks passed');

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Gym">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Gym</title>
+<style>
+:root{--blue:#7cc4fa;--ink:#04263d;--mute:#7b8794;--line:#23313d;--gold:#f5c518;--red:#ff6b6b;
+  --card:linear-gradient(160deg,#16222d,#07090b);--btn:linear-gradient(160deg,#a5dcff,#6bb6f2);
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#000;color:#eef2f5;font:16px/1.4 -apple-system,system-ui,sans-serif}
+body{background:linear-gradient(180deg,#05080b,#000) fixed;min-height:100vh}
+main{padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 96px);max-width:560px;margin:0 auto}
+h1{font-size:28px;font-weight:600;margin:2px 0 14px}
+h2{font-size:18px;font-weight:600;margin:0}
+.m{font-family:var(--mono);color:var(--mute);font-size:12px;letter-spacing:.5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:8px}
+.sp{justify-content:space-between}
+.grow{flex:1;min-width:0}
+button,.btn{font:inherit;color:#eef2f5;background:#141a20;border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-height:44px;cursor:pointer}
+.pri{background:var(--btn);color:var(--ink);border:0;font-weight:600;width:100%}
+.ghost{background:none;border:0;color:var(--blue);padding:8px 4px}
+.danger{color:var(--red)}
+.sm{min-height:36px;padding:6px 10px;font-size:14px}
+input,select{font:inherit;color:#eef2f5;background:rgba(0,0,0,.45);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px;width:100%}
+input:focus,select:focus{outline:2px solid var(--blue);outline-offset:-1px}
+input.num{text-align:center;font-weight:600;font-size:18px}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+.sets{display:grid;grid-template-columns:28px 64px 1fr 64px 48px;gap:6px;align-items:center;margin-top:6px}
+.sets .m{font-size:11px}
+.tick{width:48px;height:44px;padding:0;border-radius:10px;font-size:20px}
+.tick.on{background:var(--blue);color:var(--ink);border:0}
+.tick.pr{background:var(--gold);color:#3a2d00;border:0;font-size:13px;font-weight:700}
+.dim input{color:#5a6670}
+.tag{font-family:var(--mono);font-size:11px;padding:0;min-height:44px;text-align:center;background:none;border:0;color:var(--mute)}
+.tag.warm{color:#f5a623}.tag.drop{color:#c39bff}.tag.fail{color:var(--red)}
+.up{color:var(--blue);font-family:var(--mono);font-size:12px}
+.badge{background:var(--gold);color:#3a2d00;border-radius:6px;padding:1px 6px;font-size:12px;font-weight:700}
+.bars{display:flex;gap:6px;align-items:flex-end;height:44px;margin-top:10px}
+.bars div{flex:1;text-align:center}
+.bars i{display:block;border-radius:3px;background:#1a222a;height:6px}
+.bars i.on{background:var(--blue);height:36px}
+.list-item{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}
+.list-item:first-child{border-top:0}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(5,8,11,.92);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mute);font-size:13px;min-height:56px}
+nav button.on{color:var(--blue)}
+.rest{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:linear-gradient(160deg,#1b3a55,#0a1520);border:1px solid #2c4a63;border-radius:18px;padding:10px 12px;max-width:540px;margin:0 auto}
+.rest .t{font-size:32px;font-weight:700;color:#cfeaff;font-variant-numeric:tabular-nums;min-width:96px}
+.rest.over{border-color:var(--blue)}
+.rest.over .t{color:var(--blue)}
+.banner{border-color:#6b5414;background:linear-gradient(160deg,#2a2208,#0b0904)}
+.photo{width:100%;border-radius:10px;margin-top:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{font-size:22px;font-weight:600}
+svg text{fill:var(--mute);font:11px var(--mono)}
+.empty{color:var(--mute);text-align:center;padding:24px 0}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<input type="file" id="restoreFile" accept="application/json,.json" hidden>
+<input type="file" id="photoFile" accept="image/*" capture="environment" hidden>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

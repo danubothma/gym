@@ -1,0 +1,104 @@
+// Pure gym logic: no DOM. Loaded by index.html and by test.js.
+const L = {};
+
+L.uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+L.DEFAULT_REST = 165; // 2:45
+
+L.round = (kg, step = 2.5) => Math.round(kg / step) * step;
+
+// Does this set count toward PRs, "last time" and volume?
+L.counted = (s, ex) => s.done && (s.tag !== 'warm' || !!ex.countWarm);
+L.e1rm = s => s.kg * (1 + s.reps / 30); // Epley
+
+// Finished sessions for one exercise, newest first.
+L.history = (state, exId) => state.workouts
+  .filter(w => w.end)
+  .map(w => ({ w, e: w.entries.find(e => e.exId === exId) }))
+  .filter(x => x.e)
+  .sort((a, b) => b.w.start - a.w.start);
+
+L.last = (state, exId) => (L.history(state, exId)[0] || {}).e || null;
+
+L.records = (state, ex) => {
+  let maxKg = 0, best = null;
+  for (const { e } of L.history(state, ex.id))
+    for (const s of e.sets) if (L.counted(s, ex) && s.reps > 0) {
+      if (s.kg > maxKg) maxKg = s.kg;
+      if (!best || L.e1rm(s) > L.e1rm(best)) best = s;
+    }
+  return { maxKg, best };
+};
+
+// A set is a PR if it beats every earlier counted set (history + earlier sets today).
+L.isPR = (state, ex, entry, set) => {
+  const r = L.records(state, ex);
+  if (!r.best) return false; // first time doing it: nothing to beat
+  let maxKg = r.maxKg, bestE = L.e1rm(r.best);
+  for (const s of entry.sets) {
+    if (s === set) break;
+    if (L.counted(s, ex) && s.reps > 0) { maxKg = Math.max(maxKg, s.kg); bestE = Math.max(bestE, L.e1rm(s)); }
+  }
+  return set.reps > 0 && (set.kg > maxKg || L.e1rm(set) > bestE + 1e-9);
+};
+
+const isWork = s => s.tag === 'work' || s.tag === 'fail';
+
+// Next weight: top of rep range on every working set -> + increment.
+L.suggest = (state, item, ex) => {
+  const last = L.last(state, item.exId);
+  if (!last) return null;
+  const work = last.sets.filter(s => s.done && isWork(s));
+  if (!work.length) return null;
+  const top = Math.max(...work.map(s => s.kg));
+  const up = work.length >= item.sets && work.every(s => s.reps >= item.repMax);
+  return { kg: up ? top + ex.inc : top, up };
+};
+
+L.newCardio = () => ({ min: '', km: '', level: '', kcal: '', photo: null });
+
+// Build a workout entry from a routine item, pre-filled from last time.
+L.prefill = (state, item, ex) => {
+  const entry = { exId: ex.id, rest: item.rest || ex.rest || L.DEFAULT_REST, sets: [] };
+  if (ex.kind === 'cardio') { entry.cardio = L.newCardio(); return entry; }
+  const sug = L.suggest(state, item, ex);
+  const last = L.last(state, item.exId);
+  const lastWork = last ? last.sets.filter(s => s.done && isWork(s)) : [];
+  const kg = sug ? sug.kg : 0;
+  entry.up = !!(sug && sug.up);
+  for (const w of item.warmups || [])
+    entry.sets.push({ kg: L.round(kg * w.pct / 100), reps: w.reps, tag: 'warm', done: false, pct: w.pct });
+  for (let i = 0; i < item.sets; i++)
+    entry.sets.push({ kg, reps: entry.up || !lastWork[i] ? item.repMin : lastWork[i].reps, tag: 'work', done: false });
+  return entry;
+};
+
+L.volume = (w, exById) => w.entries.reduce((t, e) => {
+  const ex = exById[e.exId];
+  return t + (ex ? e.sets.filter(s => L.counted(s, ex)).reduce((a, s) => a + s.kg * s.reps, 0) : 0);
+}, 0);
+
+L.mondayOf = ts => { const d = new Date(ts); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+
+// Finished workouts per day this week, Mon..Sun.
+L.weekCounts = (workouts, now) => {
+  const mon = L.mondayOf(now), out = [0, 0, 0, 0, 0, 0, 0];
+  for (const w of workouts) if (w.end && L.mondayOf(w.start) === mon) out[(new Date(w.start).getDay() + 6) % 7]++;
+  return out;
+};
+
+// Restore guard: reject anything that isn't one of our backups.
+L.validate = s => !!s && Array.isArray(s.exercises) && Array.isArray(s.routines) && Array.isArray(s.workouts)
+  && s.exercises.every(e => e && typeof e.id === 'string' && typeof e.name === 'string');
+
+L.starter = () => {
+  const bb = 'Bench press,Incline bench press,Overhead press,Back squat,Front squat,Deadlift,Romanian deadlift,Barbell row,Hip thrust,Barbell curl,Close-grip bench press';
+  const db = 'Dumbbell bench press,Incline dumbbell press,Dumbbell shoulder press,Lateral raise,Dumbbell row,Dumbbell curl,Hammer curl,Dumbbell fly,Goblet squat,Bulgarian split squat,Dumbbell lunge,Rear delt fly,Overhead triceps extension';
+  const mc = 'Lat pulldown,Seated cable row,Leg press,Leg extension,Leg curl,Calf raise,Chest press machine,Pec deck,Cable fly,Triceps pushdown,Face pull,Cable curl,Hack squat,Shoulder press machine,Pull-up,Chin-up,Dip,Push-up';
+  const cardio = 'Treadmill,Bike,Rower,Cross-trainer,Stair climber';
+  const mk = (names, kind, inc) => names.split(',').map(name => ({ id: L.uid(), name, kind, inc, rest: L.DEFAULT_REST, countWarm: false }));
+  return [...mk(bb, 'strength', 2.5), ...mk(db, 'strength', 1), ...mk(mc, 'strength', 2.5), ...mk(cardio, 'cardio', 0)];
+};
+
+L.fresh = () => ({ v: 1, exercises: L.starter(), routines: [], workouts: [], active: null, lastBackup: 0 });
+
+if (typeof module !== 'undefined') module.exports = L;
