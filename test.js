@@ -66,6 +66,17 @@ assert.deepStrictEqual(L.weekCounts([wk(mon, []), wk(sat, []), wk(prevSun, [])],
 const tm = { id: 't', name: 'Treadmill', kind: 'cardio', inc: 0 };
 assert.ok(L.prefill({ workouts: [] }, { exId: 't', sets: 0 }, tm).cardio);
 
+// finish keeps ticked sets only, drops skipped exercises, keeps any logged cardio
+const kept = L.finishEntries([
+  { exId: 'b', rest: 165, sets: [{ kg: 60, reps: 8, tag: 'work', done: true, pr: true, pct: 50 }, { kg: 60, reps: 8, tag: 'work', done: false }] },
+  { exId: 'x', rest: 165, sets: [{ kg: 20, reps: 10, tag: 'work', done: false }] },
+  { exId: 't', rest: 165, sets: [], cardio: { min: '', km: '', level: '8', kcal: '210', photo: null } },
+  { exId: 'r', rest: 165, sets: [], cardio: L.newCardio() },
+]);
+assert.deepStrictEqual(kept.map(e => e.exId), ['b', 't']);
+assert.deepStrictEqual(kept[0].sets, [{ kg: 60, reps: 8, tag: 'work', done: true, pr: true }]);
+assert.strictEqual(L.finishEntries([{ exId: 'b', rest: 165, sets: [{ kg: 60, reps: 8, tag: 'work', done: false }] }]).length, 0);
+
 // restore guard
 assert.ok(L.validate(L.fresh()));
 assert.ok(!L.validate({ exercises: [] }));

@@ -33,10 +33,14 @@ async function idb(op, val) {
     r.onerror = () => rej(r.error);
   });
 }
-let saving = Promise.resolve();
-function save() {
-  const snap = JSON.stringify(S);
-  saving = saving.then(() => idb('put', snap)).catch(e => alert('Could not save: ' + e.message));
+// One write at a time, always of the latest state: a burst of keystrokes is one or two writes, not one each.
+let saving = false, dirty = false;
+async function save() {
+  if (saving) { dirty = true; return; }
+  saving = true;
+  try { do { dirty = false; await idb('put', JSON.stringify(S)); } while (dirty); }
+  catch (e) { alert('Could not save: ' + e.message); }
+  finally { saving = false; }
 }
 
 // ---------- navigation ----------
@@ -137,7 +141,7 @@ const SCREENS = {
         const f = (k, label, mode) => `<div><label>${label}</label><input class="num" inputmode="${mode}" data-f="cardio" data-k="${k}" data-i="${ei}" value="${esc(c[k])}"></div>`;
         h += `<div class="grid2">${f('min', 'Minutes', 'decimal')}${f('km', 'Distance (km)', 'decimal')}${f('level', 'Level / incline', 'decimal')}${f('kcal', 'Calories', 'numeric')}</div>
           <div class="row" style="margin-top:10px"><button class="sm" data-act="photo" data-i="${ei}">${c.photo ? 'Retake photo' : 'Photo of machine'}</button>${c.photo ? `<button class="sm danger" data-act="delPhoto" data-i="${ei}">Remove photo</button>` : ''}</div>
-          ${c.photo ? `<img class="photo" src="${c.photo}" alt="Machine screen">` : ''}`;
+          ${c.photo ? `<img class="photo" src="${esc(c.photo)}" alt="Machine screen">` : ''}`;
       } else {
         const lastSets = last ? last.sets : [];
         if (lastSets.length) h += `<p class="m" style="margin:4px 0 0">last: ${lastSets.map(fmtSet).join('  ')}</p>`;
@@ -201,7 +205,7 @@ const SCREENS = {
     for (const e of w.entries) {
       const ex = exOf(e.exId);
       h += `<div class="card"><div class="row sp"><h2 class="grow" data-act="go" data-v="ex" data-id="${ex.id}" style="cursor:pointer">${esc(ex.name)} ›</h2></div>`;
-      if (e.cardio) h += `<p class="m">${summary(e)}</p>${e.cardio.photo ? `<img class="photo" src="${e.cardio.photo}" alt="Machine screen">` : ''}`;
+      if (e.cardio) h += `<p class="m">${summary(e)}</p>${e.cardio.photo ? `<img class="photo" src="${esc(e.cardio.photo)}" alt="Machine screen">` : ''}`;
       else h += e.sets.map(s => `<div class="row sp m" style="padding:3px 0"><span>${s.tag === 'work' ? 'set' : s.tag}</span><span>${fmtSet(s)}${s.pr ? ' <span class="badge">PR</span>' : ''}</span></div>`).join('');
       h += `</div>`;
     }
@@ -290,9 +294,9 @@ setInterval(() => {
   if (el) el.textContent = fmtT((Date.now() - w.start) / 1000);
   if (!w.restEnd) return;
   const left = (w.restEnd - Date.now()) / 1000;
-  if (left <= 0 && !w.beeped) { w.beeped = true; beep(); save(); render(); return; }
-  if (left < -60) { w.restEnd = null; save(); render(); return; }
   const t = $('restT');
+  if (left <= 0 && !w.beeped) { w.beeped = true; beep(); save(); if (t) { t.textContent = 'Go'; $('rest').classList.add('over'); } return; }
+  if (left < -60) { w.restEnd = null; save(); if (t) $('rest').remove(); return; }
   if (t && left > 0) t.textContent = fmtT(left);
 }, 250);
 
@@ -351,6 +355,7 @@ $('photoFile').addEventListener('change', async ev => {
 });
 
 // ---------- actions ----------
+function endWorkout(...next) { S.active = null; save(); if (wakeLock) wakeLock.release(); go(...next); }
 const R = id => S.routines.find(r => r.id === id);
 const entryFor = (exId, tpl) => {
   const ex = exOf(exId);
@@ -401,7 +406,11 @@ const ACT = {
     e.sets.push(prev ? { kg: prev.kg, reps: prev.reps, tag: prev.tag === 'warm' ? 'work' : prev.tag, done: false } : { kg: 0, reps: 8, tag: 'work', done: false });
     save(); render();
   },
-  delSet(d) { const e = S.active.entries[+d.i]; if (e.sets.length) { e.sets.pop(); save(); render(); } },
+  delSet(d) {
+    const e = S.active.entries[+d.i], last = e.sets[e.sets.length - 1];
+    if (!last || (last.done && !confirm('Remove a set you already ticked?'))) return;
+    e.sets.pop(); save(); render();
+  },
   delEntry(d) { if (confirm('Remove this exercise from today’s workout?')) { S.active.entries.splice(+d.i, 1); save(); render(); } },
   restAdj(d) { S.active.restEnd = Math.max(Date.now(), S.active.restEnd) + +d.d * 1000; S.active.beeped = false; save(); render(); },
   restSkip() { S.active.restEnd = null; save(); render(); },
@@ -409,20 +418,17 @@ const ACT = {
   delPhoto(d) { S.active.entries[+d.i].cardio.photo = null; save(); render(); },
   finish() {
     const w = S.active;
+    const entries = L.finishEntries(w.entries);
+    if (!entries.length) { if (confirm('Nothing is logged yet. Discard this workout?')) endWorkout('home'); return; }
     const open = w.entries.some(e => e.sets.some(s => !s.done));
     if (!confirm(open ? 'Finish workout? Unticked sets won’t be saved.' : 'Finish workout?')) return;
     const r = R(w.routineId);
     const plan = w.entries.map(e => ({ exId: e.exId, sets: e.sets.filter(s => s.tag !== 'warm').length, rest: e.rest }));
     const changed = !!r && r.items.map(i => i.exId).join() !== plan.map(p => p.exId).join();
-    // keep only what was actually done, so "last time" never points at a skipped exercise
-    const entries = w.entries.map(e => ({ exId: e.exId, rest: e.rest, sets: e.sets.filter(s => s.done).map(({ kg, reps, tag, pr }) => ({ kg, reps, tag, done: true, pr: !!pr })), ...(e.cardio ? { cardio: e.cardio } : {}) }))
-      .filter(e => e.sets.length || (e.cardio && (e.cardio.min || e.cardio.km || e.cardio.photo)));
     S.workouts.push({ id: w.id, routineId: w.routineId, name: w.name, start: w.start, end: Date.now(), entries, plan });
-    S.active = null; save();
-    if (wakeLock) wakeLock.release();
-    go('finish', w.id, changed ? '1' : '0');
+    endWorkout('finish', w.id, changed ? '1' : '0');
   },
-  discard() { if (confirm('Discard this workout? Nothing from it will be saved.')) { S.active = null; save(); if (wakeLock) wakeLock.release(); go('home'); } },
+  discard() { if (confirm('Discard this workout? Nothing from it will be saved.')) endWorkout('home'); },
   updateRoutine(d) {
     const w = S.workouts.find(x => x.id === d.id), r = R(w.routineId);
     r.items = w.plan.map(p => r.items.find(i => i.exId === p.exId) || { exId: p.exId, sets: p.sets || 3, repMin: 8, repMax: 12, rest: p.rest, warmups: [] });
@@ -469,6 +475,11 @@ const FIELD = {
         const el = document.querySelector(`input[data-f=set][data-k=kg][data-i="${d.i}"][data-j="${j}"]`);
         if (el) el.value = fmtKg(w.kg);
       });
+    if (s.done) {
+      s.pr = L.isPR(S, exOf(e.exId), e, s);
+      const b = document.querySelector(`button[data-act=tick][data-i="${d.i}"][data-j="${d.j}"]`);
+      if (b) { b.className = 'tick ' + (s.pr ? 'pr' : 'on'); b.textContent = s.pr ? 'PR' : '✓'; }
+    }
     save();
   },
   cardio: (d, t) => { S.active.entries[+d.i].cardio[d.k] = t.value.trim(); save(); },

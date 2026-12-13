@@ -72,6 +72,12 @@ L.prefill = (state, item, ex) => {
   return entry;
 };
 
+// What Finish keeps: ticked sets only, and only exercises with something logged,
+// so "last time" never points at a skipped exercise.
+L.finishEntries = entries => entries
+  .map(e => ({ exId: e.exId, rest: e.rest, sets: e.sets.filter(s => s.done).map(({ kg, reps, tag, pr }) => ({ kg, reps, tag, done: true, pr: !!pr })), ...(e.cardio ? { cardio: e.cardio } : {}) }))
+  .filter(e => e.sets.length || (e.cardio && Object.values(e.cardio).some(Boolean)));
+
 L.volume = (w, exById) => w.entries.reduce((t, e) => {
   const ex = exById[e.exId];
   return t + (ex ? e.sets.filter(s => L.counted(s, ex)).reduce((a, s) => a + s.kg * s.reps, 0) : 0);
