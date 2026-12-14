@@ -85,9 +85,10 @@ const SCREENS = {
     h += `<div class="card"><span class="m">workouts</span><div class="stat">${total}</div><div class="bars">${counts.map((c, i) => `<div><i class="${c ? 'on' : ''}"></i><span class="m" style="${i === today ? 'color:var(--blue)' : ''}">${days[i]}</span></div>`).join('')}</div></div>`;
     h += `<div class="row sp" style="margin:18px 0 8px"><span class="m">routines (${S.routines.length})</span><button class="sm" data-act="newRoutine">+ New</button></div>`;
     if (!S.routines.length) h += `<div class="card empty">Create your first routine to start training.</div>`;
+    const next = L.nextRoutine(S);
     for (const r of S.routines) {
       const names = r.items.map(i => exOf(i.exId).name).join(' · ') || 'No exercises yet';
-      h += `<div class="card"><div class="row sp"><h2 class="grow">${esc(r.name)}</h2><button class="ghost sm" data-act="go" data-v="routine" data-id="${r.id}">Edit</button></div>
+      h += `<div class="card"><div class="row sp"><h2 class="grow">${esc(r.name)}</h2>${r === next && !S.active ? '<span class="up">up next</span>' : ''}<button class="ghost sm" data-act="go" data-v="routine" data-id="${r.id}">Edit</button></div>
         <p class="m" style="margin:4px 0 12px">${esc(names)}</p>
         ${S.active ? '' : `<button class="pri" data-act="start" data-id="${r.id}">Start routine</button>`}</div>`;
     }
@@ -131,10 +132,11 @@ const SCREENS = {
     const w = S.active;
     if (!w) return SCREENS.home();
     let h = `<div class="row sp"><button class="ghost" data-act="go" data-v="home">‹ Home</button><span class="m" id="elapsed">${fmtT((Date.now() - w.start) / 1000)}</span></div><h1>${esc(w.name)}</h1>`;
+    let hinted = false;
     w.entries.forEach((e, ei) => {
       const ex = exOf(e.exId);
       const last = L.last(S, e.exId);
-      h += `<div class="card"><div class="row sp"><h2 class="grow">${esc(ex.name)}</h2>${e.up ? `<span class="up">+${fmtKg(ex.inc)} kg</span>` : ''}</div>`;
+      h += `<div class="card"><div class="row sp"><h2 class="grow">${esc(ex.name)}</h2>${e.up ? `<span class="up">+${fmtKg(ex.inc)} kg</span>` : ''}</div>${noteField(ex)}`;
       if (ex.kind === 'cardio') {
         const c = e.cardio, lc = last && last.cardio;
         if (lc && lc.min) h += `<p class="m" style="margin:4px 0 0">last: ${esc(lc.min)} min${lc.km ? ' · ' + esc(lc.km) + ' km' : ''}${lc.level ? ' · level ' + esc(lc.level) : ''}</p>`;
@@ -161,7 +163,8 @@ const SCREENS = {
         });
         h += `<div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="sm" data-act="addSet" data-i="${ei}">+ Set</button><button class="sm" data-act="delSet" data-i="${ei}">− Set</button>
           <span class="m grow" style="text-align:right">rest</span><select class="sm" style="width:auto;min-height:36px;padding:4px 8px" data-f="entryRest" data-i="${ei}">${restOptions(e.rest)}</select></div>
-          <p class="m" style="margin:8px 0 0">Tap the set number to mark warm-up (W), drop set (D) or failure (F).</p>`;
+          ${hinted ? '' : '<p class="m" style="margin:8px 0 0">Tap the set number to mark warm-up (W), drop set (D) or failure (F).</p>'}`;
+        hinted = true;
       }
       h += `<div class="row" style="margin-top:10px"><select class="sm grow" style="min-height:36px" data-f="swap" data-i="${ei}">${exOptions('Swap for…')}</select><button class="sm danger" data-act="delEntry" data-i="${ei}">Remove</button></div></div>`;
     });
@@ -231,13 +234,13 @@ const SCREENS = {
     const hist = L.history(S, id);
     const used = hist.length || S.routines.some(r => r.items.some(i => i.exId === id)) || (S.active && S.active.entries.some(e => e.exId === id));
     let h = `<div class="row sp"><button class="ghost" data-act="back">‹ Back</button>${used ? '' : `<button class="ghost danger" data-act="delExercise" data-id="${id}">Delete</button>`}</div>
-      <input data-f="exName" data-id="${id}" value="${esc(ex.name)}" maxlength="40" style="font-size:22px;font-weight:600;margin:4px 0 12px">`;
+      <input data-f="exName" data-id="${id}" value="${esc(ex.name)}" maxlength="40" style="font-size:22px;font-weight:600;margin:4px 0 4px">${noteField(ex)}<div style="margin-bottom:12px"></div>`;
     if (ex.kind === 'strength') {
       const r = L.records(S, ex);
       h += `<div class="grid2" style="margin-bottom:12px"><div class="card" style="margin:0"><span class="m">heaviest</span><div class="stat">${r.maxKg ? fmtKg(r.maxKg) + ' kg' : '–'}</div></div>
         <div class="card" style="margin:0"><span class="m">best set</span><div class="stat">${r.best ? fmtSet(r.best) : '–'}</div></div></div>`;
       h += chart(hist.slice(0, 20).reverse().map(({ w, e }) => ({ t: w.start, kg: Math.max(0, ...e.sets.filter(s => L.counted(s, ex)).map(s => s.kg)) })));
-      h += `<div class="card"><div class="grid2"><div><label style="margin-top:0">Weight step</label><select data-f="exProp" data-k="inc" data-id="${id}">${[1, 1.25, 2.5, 5].map(v => `<option value="${v}" ${v === ex.inc ? 'selected' : ''}>${v} kg</option>`).join('')}</select></div>
+      h += `<div class="card"><div class="grid2"><div><label style="margin-top:0">Weight step</label><select data-f="exProp" data-k="inc" data-id="${id}">${[1, 1.25, 2, 2.5, 5].map(v => `<option value="${v}" ${v === ex.inc ? 'selected' : ''}>${v} kg</option>`).join('')}</select></div>
         <div><label style="margin-top:0">Default rest</label><select data-f="exProp" data-k="rest" data-id="${id}">${restOptions(ex.rest)}</select></div></div>
         <label class="row" style="color:#eef2f5;margin-top:12px"><input type="checkbox" style="width:22px;min-height:22px" data-f="exProp" data-k="countWarm" data-id="${id}" ${ex.countWarm ? 'checked' : ''}> Warm-up sets count toward PRs and last time</label></div>`;
     }
@@ -247,6 +250,9 @@ const SCREENS = {
     return h;
   },
 };
+
+// A note that sticks to the exercise (seat height, grip), shown every time it comes up.
+const noteField = ex => S.exercises.includes(ex) ? `<input class="note" data-f="note" data-id="${ex.id}" value="${esc(ex.note)}" placeholder="+ note (seat, pin, grip…)" maxlength="60">` : '';
 
 function summary(e) {
   if (e.cardio) {
@@ -301,13 +307,26 @@ setInterval(() => {
 }, 250);
 
 async function keepAwake() {
-  try { if (S.active && 'wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) { /* not allowed right now: retried on next visit */ }
+  if (!S || !S.active || !('wakeLock' in navigator) || wakeLock) return;
+  wakeLock = 'pending'; // one tap fires touchend and click: ask for one lock, not two
+  try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+  catch (e) { wakeLock = null; } // not allowed right now: retried on the next tap
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { keepAwake(); if (S) render(); } });
-document.addEventListener('pointerdown', () => {
-  if (!audio && (window.AudioContext || window.webkitAudioContext)) audio = new (window.AudioContext || window.webkitAudioContext)();
-  if (audio && audio.state === 'suspended') audio.resume();
-}, { capture: true });
+// iPhone only lets sound start inside a finished tap (touchend or click, not pointerdown),
+// and suspends it again whenever the app is in the background, so re-unlock on every tap.
+function unlock() {
+  keepAwake();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  if (!audio) {
+    audio = new AC();
+    const b = audio.createBufferSource();
+    b.buffer = audio.createBuffer(1, 1, 22050); b.connect(audio.destination); b.start(0);
+  }
+  if (audio.state !== 'running') audio.resume().catch(() => {});
+}
+for (const t of ['touchend', 'click']) document.addEventListener(t, unlock, { capture: true, passive: true });
 
 // ---------- backup ----------
 async function backup() {
@@ -355,7 +374,7 @@ $('photoFile').addEventListener('change', async ev => {
 });
 
 // ---------- actions ----------
-function endWorkout(...next) { S.active = null; save(); if (wakeLock) wakeLock.release(); go(...next); }
+function endWorkout(...next) { S.active = null; save(); if (wakeLock && wakeLock.release) wakeLock.release(); go(...next); }
 const R = id => S.routines.find(r => r.id === id);
 const entryFor = (exId, tpl) => {
   const ex = exOf(exId);
@@ -393,7 +412,7 @@ const ACT = {
     const e = S.active.entries[+d.i], s = e.sets[+d.j];
     s.done = !s.done;
     s.pr = s.done && L.isPR(S, exOf(e.exId), e, s);
-    if (s.done) startRest(e.rest);
+    if (s.done) startRest(s.tag === 'warm' ? Math.min(60, e.rest) : e.rest);
     save(); render();
   },
   tag(d) {
@@ -453,8 +472,6 @@ const FIELD = {
   item: (d, t) => {
     const it = R(d.id).items[+d.i];
     it[d.k] = Math.max(d.k === 'rest' ? 15 : 1, Math.round(num(t.value)));
-    if (d.k === 'repMin' && it.repMax < it.repMin) it.repMax = it.repMin;
-    if (d.k === 'repMax' && it.repMin > it.repMax) it.repMin = it.repMax;
     save();
   },
   warm: (d, t) => { R(d.id).items[+d.i].warmups[+d.j][d.k] = Math.round(num(t.value)); save(); },
@@ -465,16 +482,13 @@ const FIELD = {
     save(); render();
   },
   set: (d, t) => {
-    const e = S.active.entries[+d.i], s = e.sets[+d.j];
+    const e = S.active.entries[+d.i], s = e.sets[+d.j], old = s[d.k];
     s[d.k] = d.k === 'reps' ? Math.round(num(t.value)) : num(t.value);
-    // planned warm-ups follow the first working weight until they're ticked
-    if (d.k === 'kg' && s === e.sets.find(x => x.tag !== 'warm'))
-      e.sets.forEach((w, j) => {
-        if (w.tag !== 'warm' || w.done || !w.pct) return;
-        w.kg = L.round(s.kg * w.pct / 100);
+    if (d.k === 'kg')
+      for (const j of L.follow(e, +d.j, old, exOf(e.exId).inc || 2.5)) {
         const el = document.querySelector(`input[data-f=set][data-k=kg][data-i="${d.i}"][data-j="${j}"]`);
-        if (el) el.value = fmtKg(w.kg);
-      });
+        if (el) el.value = fmtKg(e.sets[j].kg);
+      }
     if (s.done) {
       s.pr = L.isPR(S, exOf(e.exId), e, s);
       const b = document.querySelector(`button[data-act=tick][data-i="${d.i}"][data-j="${d.j}"]`);
@@ -492,6 +506,7 @@ const FIELD = {
     save(); render();
   },
   addEntry: (d, t) => { if (!t.value) return; S.active.entries.push(entryFor(t.value, {})); save(); render(); },
+  note: (d, t) => { S.exercises.find(e => e.id === d.id).note = t.value.trim(); save(); },
   exName: (d, t) => { const v = t.value.trim(); if (v) { S.exercises.find(e => e.id === d.id).name = v; save(); } },
   exProp: (d, t) => { const ex = S.exercises.find(e => e.id === d.id); ex[d.k] = d.k === 'countWarm' ? t.checked : +t.value; save(); render(); },
 };
@@ -505,6 +520,8 @@ document.addEventListener('click', e => {
 const onField = e => { const t = e.target; if (t.dataset && FIELD[t.dataset.f]) FIELD[t.dataset.f](t.dataset, t); };
 document.addEventListener('input', e => { if (e.target.classList.contains('num')) onField(e); });
 document.addEventListener('change', e => { if (!e.target.classList.contains('num')) onField(e); });
+// Tapping a number box selects it, so typing replaces the value instead of adding to it.
+document.addEventListener('focusin', e => { const t = e.target; if (t.classList.contains('num')) setTimeout(() => t.setSelectionRange(0, t.value.length), 0); });
 
 // ---------- boot ----------
 (async () => {

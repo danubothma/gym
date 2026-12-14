@@ -1,6 +1,6 @@
 // Offline: the app runs from one saved set of files.
 // Bump CACHE on every upload: phones then fetch the whole new set in one go, never a mix.
-const CACHE = 'gym-v2';
+const CACHE = 'gym-v3';
 const FILES = ['./', 'index.html', 'app.js', 'logic.js', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

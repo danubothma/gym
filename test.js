@@ -77,10 +77,43 @@ assert.deepStrictEqual(kept.map(e => e.exId), ['b', 't']);
 assert.deepStrictEqual(kept[0].sets, [{ kg: 60, reps: 8, tag: 'work', done: true, pr: true }]);
 assert.strictEqual(L.finishEntries([{ exId: 'b', rest: 165, sets: [{ kg: 60, reps: 8, tag: 'work', done: false }] }]).length, 0);
 
+// typing a weight: warm-ups follow the first working set, later sets with the old weight follow
+let fe = L.prefill({ workouts: [] }, item, bench); // W W 0 0 0
+fe.sets[2].kg = 60;
+assert.deepStrictEqual(L.follow(fe, 2, 0, 2.5), [0, 1, 3, 4]);
+assert.deepStrictEqual(fe.sets.map(x => x.kg), [30, 45, 60, 60, 60]);
+fe.sets[4].done = true; fe.sets[3].kg = 65; // change set 2: ticked set 3 and set 1 stay
+assert.deepStrictEqual(L.follow(fe, 3, 60, 2.5), []);
+assert.deepStrictEqual(fe.sets.map(x => x.kg), [30, 45, 60, 65, 60]);
+fe.sets.push({ kg: 40, reps: 10, tag: 'drop', done: false }); fe.sets[2].kg = 62.5; // drop set keeps its weight
+L.follow(fe, 2, 60, 2.5);
+assert.deepStrictEqual(fe.sets.map(x => x.kg), [32.5, 47.5, 62.5, 65, 60, 40]);
+
+// dumbbells: warm-ups round to the dumbbell step
+const dbItem = { exId: 'd', sets: 3, repMin: 8, repMax: 12, warmups: [{ pct: 50, reps: 10 }] };
+const dbEx = { ...db, inc: 2 };
+let de = L.prefill({ workouts: [wk(1000, [set(22, 12), set(22, 12), set(22, 12)], 'd')] }, dbItem, dbEx);
+assert.deepStrictEqual(de.sets.map(x => x.kg), [12, 24, 24, 24]);
+
+// a rep range typed the wrong way round behaves like the right one
+const inv = { ...item, repMin: 10, repMax: 8 };
+s = { exercises: [bench], workouts: [wk(1000, [set(60, 10), set(60, 10), set(60, 10)])] };
+assert.strictEqual(L.suggest(s, inv, bench).up, true);
+assert.strictEqual(L.prefill(s, inv, bench).sets[2].reps, 8);
+
+// up next: the routine after the last one finished, wrapping round
+const rA = { id: 'A' }, rB = { id: 'B' }, rC = { id: 'C' };
+assert.strictEqual(L.nextRoutine({ routines: [rA, rB, rC], workouts: [] }), rA);
+assert.strictEqual(L.nextRoutine({ routines: [rA, rB, rC], workouts: [{ routineId: 'A', start: 1, end: 2 }, { routineId: 'B', start: 5, end: 6 }] }), rC);
+assert.strictEqual(L.nextRoutine({ routines: [rA, rB, rC], workouts: [{ routineId: 'C', start: 1, end: 2 }] }), rA);
+assert.strictEqual(L.nextRoutine({ routines: [rA, rB], workouts: [{ routineId: 'gone', start: 1, end: 2 }] }), rA);
+assert.strictEqual(L.nextRoutine({ routines: [], workouts: [] }), null);
+
 // restore guard
 assert.ok(L.validate(L.fresh()));
 assert.ok(!L.validate({ exercises: [] }));
 assert.ok(!L.validate(null));
 assert.ok(L.starter().length >= 40);
+assert.strictEqual(L.starter().find(e => e.name === 'Dumbbell row').inc, 2.5);
 
 console.log('all logic checks passed');

@@ -50,7 +50,8 @@ L.suggest = (state, item, ex) => {
   const work = last.sets.filter(s => s.done && isWork(s));
   if (!work.length) return null;
   const top = Math.max(...work.map(s => s.kg));
-  const up = work.length >= item.sets && work.every(s => s.reps >= item.repMax);
+  const hi = Math.max(item.repMin, item.repMax); // a range typed the wrong way round still works
+  const up = work.length >= item.sets && work.every(s => s.reps >= hi);
   return { kg: up ? top + ex.inc : top, up };
 };
 
@@ -63,13 +64,34 @@ L.prefill = (state, item, ex) => {
   const sug = L.suggest(state, item, ex);
   const last = L.last(state, item.exId);
   const lastWork = last ? last.sets.filter(s => s.done && isWork(s)) : [];
-  const kg = sug ? sug.kg : 0;
+  const kg = sug ? sug.kg : 0, lo = Math.min(item.repMin, item.repMax);
   entry.up = !!(sug && sug.up);
   for (const w of item.warmups || [])
-    entry.sets.push({ kg: L.round(kg * w.pct / 100), reps: w.reps, tag: 'warm', done: false, pct: w.pct });
+    entry.sets.push({ kg: L.round(kg * w.pct / 100, ex.inc || 2.5), reps: w.reps, tag: 'warm', done: false, pct: w.pct });
   for (let i = 0; i < item.sets; i++)
-    entry.sets.push({ kg, reps: entry.up || !lastWork[i] ? item.repMin : lastWork[i].reps, tag: 'work', done: false });
+    entry.sets.push({ kg, reps: entry.up || !lastWork[i] ? lo : lastWork[i].reps, tag: 'work', done: false });
   return entry;
+};
+
+// Set j's weight just changed from old. Planned warm-ups follow the first working set, and later
+// unticked sets of the same type that still had the old weight follow it. Returns the changed indexes.
+L.follow = (entry, j, old, step) => {
+  const s = entry.sets[j], first = entry.sets.find(x => x.tag !== 'warm'), out = [];
+  entry.sets.forEach((x, k) => {
+    if (x.done || k === j) return;
+    if (s === first && x.tag === 'warm' && x.pct) x.kg = L.round(s.kg * x.pct / 100, step);
+    else if (k > j && s.tag !== 'warm' && x.tag === s.tag && x.kg === old) x.kg = s.kg;
+    else return;
+    out.push(k);
+  });
+  return out;
+};
+
+// The routine after the last one finished, in home-screen order.
+L.nextRoutine = state => {
+  const done = state.workouts.filter(w => w.end).sort((a, b) => b.start - a.start);
+  const i = done.length ? state.routines.findIndex(r => r.id === done[0].routineId) : -1;
+  return state.routines[(i + 1) % state.routines.length] || null;
 };
 
 // What Finish keeps: ticked sets only, and only exercises with something logged,
@@ -102,7 +124,7 @@ L.starter = () => {
   const mc = 'Lat pulldown,Seated cable row,Leg press,Leg extension,Leg curl,Calf raise,Chest press machine,Pec deck,Cable fly,Triceps pushdown,Face pull,Cable curl,Hack squat,Shoulder press machine,Pull-up,Chin-up,Dip,Push-up';
   const cardio = 'Treadmill,Bike,Rower,Cross-trainer,Stair climber';
   const mk = (names, kind, inc) => names.split(',').map(name => ({ id: L.uid(), name, kind, inc, rest: L.DEFAULT_REST, countWarm: false }));
-  return [...mk(bb, 'strength', 2.5), ...mk(db, 'strength', 1), ...mk(mc, 'strength', 2.5), ...mk(cardio, 'cardio', 0)];
+  return [...mk(bb, 'strength', 2.5), ...mk(db, 'strength', 2.5), ...mk(mc, 'strength', 2.5), ...mk(cardio, 'cardio', 0)];
 };
 
 L.fresh = () => ({ v: 1, exercises: L.starter(), routines: [], workouts: [], active: null, lastBackup: 0 });
