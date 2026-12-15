@@ -102,7 +102,7 @@ L.finishEntries = entries => entries
 
 L.volume = (w, exById) => w.entries.reduce((t, e) => {
   const ex = exById[e.exId];
-  return t + (ex ? e.sets.filter(s => L.counted(s, ex)).reduce((a, s) => a + s.kg * s.reps, 0) : 0);
+  return t + (ex ? e.sets.filter(s => L.counted(s, ex)).reduce((a, s) => a + s.kg * s.reps, 0) * (ex.perDb ? 2 : 1) : 0);
 }, 0);
 
 L.mondayOf = ts => { const d = new Date(ts); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
@@ -118,13 +118,24 @@ L.weekCounts = (workouts, now) => {
 L.validate = s => !!s && Array.isArray(s.exercises) && Array.isArray(s.routines) && Array.isArray(s.workouts)
   && s.exercises.every(e => e && typeof e.id === 'string' && typeof e.name === 'string');
 
+// Starter exercises with a dumbbell in each hand: weight is logged per dumbbell.
+L.PAIRED = 'Dumbbell bench press,Incline dumbbell press,Dumbbell shoulder press,Lateral raise,Dumbbell row,Dumbbell curl,Hammer curl,Dumbbell fly,Bulgarian split squat,Dumbbell lunge,Rear delt fly';
+
 L.starter = () => {
   const bb = 'Bench press,Incline bench press,Overhead press,Back squat,Front squat,Deadlift,Romanian deadlift,Barbell row,Hip thrust,Barbell curl,Close-grip bench press';
-  const db = 'Dumbbell bench press,Incline dumbbell press,Dumbbell shoulder press,Lateral raise,Dumbbell row,Dumbbell curl,Hammer curl,Dumbbell fly,Goblet squat,Bulgarian split squat,Dumbbell lunge,Rear delt fly,Overhead triceps extension';
+  const db = L.PAIRED + ',Goblet squat,Overhead triceps extension';
   const mc = 'Lat pulldown,Seated cable row,Leg press,Leg extension,Leg curl,Calf raise,Chest press machine,Pec deck,Cable fly,Triceps pushdown,Face pull,Cable curl,Hack squat,Shoulder press machine,Pull-up,Chin-up,Dip,Push-up';
   const cardio = 'Treadmill,Bike,Rower,Cross-trainer,Stair climber';
-  const mk = (names, kind, inc) => names.split(',').map(name => ({ id: L.uid(), name, kind, inc, rest: L.DEFAULT_REST, countWarm: false }));
+  const paired = L.PAIRED.split(',');
+  const mk = (names, kind, inc) => names.split(',').map(name => ({ id: L.uid(), name, kind, inc, rest: L.DEFAULT_REST, countWarm: false, perDb: paired.includes(name) }));
   return [...mk(bb, 'strength', 2.5), ...mk(db, 'strength', 2.5), ...mk(mc, 'strength', 2.5), ...mk(cardio, 'cardio', 0)];
+};
+
+// Older data has no perDb flag: tick it for the paired-dumbbell starter names, once. Returns true if anything changed.
+L.migrate = state => {
+  const paired = L.PAIRED.split(','), old = state.exercises.filter(e => !('perDb' in e));
+  for (const e of old) e.perDb = paired.includes(e.name);
+  return old.length > 0;
 };
 
 L.fresh = () => ({ v: 1, exercises: L.starter(), routines: [], workouts: [], active: null, lastBackup: 0 });

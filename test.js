@@ -109,6 +109,16 @@ assert.strictEqual(L.nextRoutine({ routines: [rA, rB, rC], workouts: [{ routineI
 assert.strictEqual(L.nextRoutine({ routines: [rA, rB], workouts: [{ routineId: 'gone', start: 1, end: 2 }] }), rA);
 assert.strictEqual(L.nextRoutine({ routines: [], workouts: [] }), null);
 
+// dumbbells: volume counts both hands; old data gets perDb once, user choices are kept
+assert.strictEqual(L.volume({ entries: [{ exId: 'p', sets: [set(20, 10)] }] }, { p: { id: 'p', perDb: true } }), 400);
+const old = { exercises: [{ id: '1', name: 'Hammer curl' }, { id: '2', name: 'Goblet squat' }, { id: '3', name: 'Lateral raise', perDb: false }] };
+assert.strictEqual(L.migrate(old), true);
+assert.deepStrictEqual(old.exercises.map(e => e.perDb), [true, false, false]);
+assert.strictEqual(L.migrate(old), false);
+assert.strictEqual(L.starter().find(e => e.name === 'Lateral raise').perDb, true);
+assert.strictEqual(L.starter().find(e => e.name === 'Goblet squat').perDb, false);
+assert.strictEqual(L.starter().find(e => e.name === 'Bench press').perDb, false);
+
 // restore guard
 assert.ok(L.validate(L.fresh()));
 assert.ok(!L.validate({ exercises: [] }));

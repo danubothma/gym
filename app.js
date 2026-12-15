@@ -4,13 +4,18 @@ let view = ['home'];
 let pendingPhoto = null;
 let audio = null;
 let wakeLock = null;
+let newFor = null; // workout entry showing the new-exercise form; -1 = the Add form at the bottom
 const $ = id => document.getElementById(id);
 const app = $('app');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const exOf = id => S.exercises.find(e => e.id === id) || { id, name: '(deleted exercise)', kind: 'strength', inc: 2.5, rest: L.DEFAULT_REST };
 const exMap = () => Object.fromEntries(S.exercises.map(e => [e.id, e]));
-const fmtT = sec => { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
+const fmtT = sec => {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, ss = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+};
 const fmtKg = n => String(Math.round(n * 100) / 100);
 const fmtSet = s => `${fmtKg(s.kg)}×${s.reps}`;
 const day = ts => new Date(ts).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
@@ -44,12 +49,12 @@ async function save() {
 }
 
 // ---------- navigation ----------
-function go(...v) { view = v; render(); window.scrollTo(0, 0); }
+function go(...v) { view = v; newFor = null; render(); window.scrollTo(0, 0); }
 
 function render() {
   const [name, ...args] = view;
   let html = (SCREENS[name] || SCREENS.home)(...args);
-  if (name === 'workout' && S.active && S.active.restEnd) html += restBar();
+  if (name === 'workout' && S.active) html += restBar();
   else if (name !== 'workout') html += nav(name);
   app.innerHTML = html;
 }
@@ -65,9 +70,9 @@ const restOptions = sel => {
   if (sel % 15 || sel < 30 || sel > 300) o += `<option value="${sel}" selected>${fmtT(sel)}</option>`;
   return o;
 };
-const exOptions = (kind) => {
+const exOptions = (kind, withNew) => {
   const grp = (k, label) => `<optgroup label="${label}">${S.exercises.filter(e => e.kind === k).sort((a, b) => a.name.localeCompare(b.name)).map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>`;
-  return `<option value="">${kind}</option>${grp('strength', 'Strength')}${grp('cardio', 'Cardio')}`;
+  return `<option value="">${kind}</option>${withNew ? '<option value="new">+ New exercise…</option>' : ''}${grp('strength', 'Strength')}${grp('cardio', 'Cardio')}`;
 };
 
 // ---------- screens ----------
@@ -131,7 +136,7 @@ const SCREENS = {
   workout() {
     const w = S.active;
     if (!w) return SCREENS.home();
-    let h = `<div class="row sp"><button class="ghost" data-act="go" data-v="home">‹ Home</button><span class="m" id="elapsed">${fmtT((Date.now() - w.start) / 1000)}</span></div><h1>${esc(w.name)}</h1>`;
+    let h = `<div class="row sp"><button class="ghost" data-act="go" data-v="home">‹ Home</button></div><h1>${esc(w.name)}</h1>`;
     let hinted = false;
     w.entries.forEach((e, ei) => {
       const ex = exOf(e.exId);
@@ -147,7 +152,7 @@ const SCREENS = {
       } else {
         const lastSets = last ? last.sets : [];
         if (lastSets.length) h += `<p class="m" style="margin:4px 0 0">last: ${lastSets.map(fmtSet).join('  ')}</p>`;
-        h += `<div class="sets"><span class="m">set</span><span class="m">last</span><span class="m" style="text-align:center">kg</span><span class="m" style="text-align:center">reps</span><span></span></div>`;
+        h += `<div class="sets"><span class="m">set</span><span class="m">last</span><span class="m" style="text-align:center${ex.perDb ? ';color:var(--blue)">kg each' : '">kg'}</span><span class="m" style="text-align:center">reps</span><span></span></div>`;
         // line up "last" by group: warm-ups against last warm-ups, the rest in order
         const lastWarm = lastSets.filter(s => s.tag === 'warm'), lastRest = lastSets.filter(s => s.tag !== 'warm');
         let n = 0, wi = 0, ri = 0;
@@ -166,11 +171,11 @@ const SCREENS = {
           ${hinted ? '' : '<p class="m" style="margin:8px 0 0">Tap the set number to mark warm-up (W), drop set (D) or failure (F).</p>'}`;
         hinted = true;
       }
-      h += `<div class="row" style="margin-top:10px"><select class="sm grow" style="min-height:36px" data-f="swap" data-i="${ei}">${exOptions('Swap for…')}</select><button class="sm danger" data-act="delEntry" data-i="${ei}">Remove</button></div></div>`;
+      h += (newFor === ei ? newExForm('Add and swap') : `<div class="row" style="margin-top:10px"><select class="sm grow" style="min-height:36px" data-f="swap" data-i="${ei}">${exOptions('Swap for…', true)}</select><button class="sm danger" data-act="delEntry" data-i="${ei}">Remove</button></div>`) + `</div>`;
     });
-    h += `<label>Add exercise</label><select data-f="addEntry">${exOptions('Choose an exercise…')}</select>
-      <div style="margin-top:20px"><button class="pri" data-act="finish">Finish workout</button></div>
-      <div style="text-align:center;margin-top:8px"><button class="ghost danger" data-act="discard">Discard workout</button></div>`;
+    h += newFor === -1 ? newExForm('Add') : `<label>Add exercise</label><select data-f="addEntry">${exOptions('Choose an exercise…', true)}</select>`;
+    h += `<div style="margin-top:20px"><button class="pri" data-act="finish">Finish workout</button></div>
+      <div style="text-align:center;margin-top:8px"><button class="ghost danger" data-act="discard">Discard workout</button></div><div style="height:90px"></div>`;
     return h;
   },
 
@@ -218,6 +223,7 @@ const SCREENS = {
   exercises() {
     let h = `<h1>Exercises</h1><div class="card"><label style="margin-top:0">Add your own</label>
       <div class="row"><input id="newExName" placeholder="Cable lateral raise" maxlength="40" class="grow"><select id="newExKind" style="width:auto"><option value="strength">Strength</option><option value="cardio">Cardio</option></select></div>
+      <label class="row" style="color:#eef2f5"><input type="checkbox" id="newExDb" style="width:22px;min-height:22px"> Weight is per dumbbell</label>
       <button class="sm" style="margin-top:8px" data-act="addExercise">Add exercise</button></div>`;
     for (const [k, label] of [['strength', 'Strength'], ['cardio', 'Cardio']]) {
       const list = S.exercises.filter(e => e.kind === k).sort((a, b) => a.name.localeCompare(b.name));
@@ -242,7 +248,8 @@ const SCREENS = {
       h += chart(hist.slice(0, 20).reverse().map(({ w, e }) => ({ t: w.start, kg: Math.max(0, ...e.sets.filter(s => L.counted(s, ex)).map(s => s.kg)) })));
       h += `<div class="card"><div class="grid2"><div><label style="margin-top:0">Weight step</label><select data-f="exProp" data-k="inc" data-id="${id}">${[1, 1.25, 2, 2.5, 5].map(v => `<option value="${v}" ${v === ex.inc ? 'selected' : ''}>${v} kg</option>`).join('')}</select></div>
         <div><label style="margin-top:0">Default rest</label><select data-f="exProp" data-k="rest" data-id="${id}">${restOptions(ex.rest)}</select></div></div>
-        <label class="row" style="color:#eef2f5;margin-top:12px"><input type="checkbox" style="width:22px;min-height:22px" data-f="exProp" data-k="countWarm" data-id="${id}" ${ex.countWarm ? 'checked' : ''}> Warm-up sets count toward PRs and last time</label></div>`;
+        <label class="row" style="color:#eef2f5;margin-top:12px"><input type="checkbox" style="width:22px;min-height:22px" data-f="exProp" data-k="countWarm" data-id="${id}" ${ex.countWarm ? 'checked' : ''}> Warm-up sets count toward PRs and last time</label>
+        <label class="row" style="color:#eef2f5;margin-top:12px"><input type="checkbox" style="width:22px;min-height:22px" data-f="exProp" data-k="perDb" data-id="${id}" ${ex.perDb ? 'checked' : ''}> Weight is per dumbbell (volume counts both)</label></div>`;
     }
     h += `<p class="m" style="margin:18px 0 8px">sessions (${hist.length})</p>`;
     if (!hist.length) h += `<div class="card empty">No sessions yet.</div>`;
@@ -253,6 +260,12 @@ const SCREENS = {
 
 // A note that sticks to the exercise (seat height, grip), shown every time it comes up.
 const noteField = ex => S.exercises.includes(ex) ? `<input class="note" data-f="note" data-id="${ex.id}" value="${esc(ex.note)}" placeholder="+ note (seat, pin, grip…)" maxlength="60">` : '';
+
+const newExForm = label => `<div class="card" style="margin:10px 0 0;background:none"><label style="margin-top:0">New exercise</label>
+  <input id="nxName" maxlength="40" placeholder="Pendulum squat">
+  <div class="row" style="margin-top:8px"><select id="nxKind" style="width:auto"><option value="strength">Strength</option><option value="cardio">Cardio</option></select>
+  <label class="row" style="margin:0;color:#eef2f5"><input type="checkbox" id="nxDb" style="width:22px;min-height:22px"> per dumbbell</label></div>
+  <div class="grid2" style="margin-top:8px"><button data-act="newCancel">Cancel</button><button class="pri" data-act="newSave">${label}</button></div></div>`;
 
 function summary(e) {
   if (e.cardio) {
@@ -277,13 +290,17 @@ function chart(pts) {
 }
 
 // ---------- rest timer ----------
+// Always shown in a workout: total time, plus a big countdown and a shrinking bar while resting.
+const restPct = w => Math.max(0, Math.min(100, (w.restEnd - Date.now()) / 10 / (w.restLen || 1)));
 function restBar() {
-  const left = (S.active.restEnd - Date.now()) / 1000;
-  return `<div class="rest ${left <= 0 ? 'over' : ''}" id="rest"><div class="row sp">
-    <div><span class="m">rest</span><div class="t" id="restT">${left > 0 ? fmtT(left) : 'Go'}</div></div>
-    <div class="row"><button class="sm" data-act="restAdj" data-d="-15">−15</button><button class="sm" data-act="restAdj" data-d="15">+15</button><button class="sm" data-act="restSkip">Skip</button></div></div></div>`;
+  const w = S.active, el = `<span class="el" id="elapsed">${fmtT((Date.now() - w.start) / 1000)}</span>`;
+  if (!w.restEnd) return `<div class="rest idle" id="rest"><div class="row sp"><span class="m">workout</span>${el}</div></div>`;
+  const left = (w.restEnd - Date.now()) / 1000;
+  return `<div class="rest ${left <= 0 ? 'over' : ''}" id="rest"><div class="row sp"><span class="m">workout ${el}</span>
+    <div class="row"><button class="sm" data-act="restAdj" data-d="-15">−15</button><button class="sm" data-act="restAdj" data-d="15">+15</button><button class="sm" data-act="restSkip">Skip</button></div></div>
+    <div class="t" id="restT">${left > 0 ? fmtT(left) : 'Go'}</div><div class="track"><i id="restF" style="width:${restPct(w)}%"></i></div></div>`;
 }
-function startRest(sec) { S.active.restEnd = Date.now() + sec * 1000; S.active.beeped = false; }
+function startRest(sec) { S.active.restEnd = Date.now() + sec * 1000; S.active.restLen = sec; S.active.beeped = false; }
 function beep() {
   if (!audio) return;
   [0, 0.35, 0.7].forEach(t => {
@@ -299,10 +316,10 @@ setInterval(() => {
   const el = $('elapsed');
   if (el) el.textContent = fmtT((Date.now() - w.start) / 1000);
   if (!w.restEnd) return;
-  const left = (w.restEnd - Date.now()) / 1000;
-  const t = $('restT');
+  const left = (w.restEnd - Date.now()) / 1000, t = $('restT'), f = $('restF');
+  if (f) f.style.width = restPct(w) + '%';
   if (left <= 0 && !w.beeped) { w.beeped = true; beep(); save(); if (t) { t.textContent = 'Go'; $('rest').classList.add('over'); } return; }
-  if (left < -60) { w.restEnd = null; save(); if (t) $('rest').remove(); return; }
+  if (left < -60) { w.restEnd = null; save(); const r = $('rest'); if (r) r.outerHTML = restBar(); return; }
   if (t && left > 0) t.textContent = fmtT(left);
 }, 250);
 
@@ -349,7 +366,7 @@ $('restoreFile').addEventListener('change', async ev => {
   try { data = JSON.parse(await f.text()); } catch { return alert('That file is not a gym backup.'); }
   if (!L.validate(data)) return alert('That file is not a gym backup.');
   if (!confirm(`Replace everything on this phone with the backup (${data.workouts.length} workouts, ${data.routines.length} routines)?`)) return;
-  S = data; save(); go('home');
+  L.migrate(data); S = data; save(); go('home');
 });
 
 function shrink(file) {
@@ -376,6 +393,20 @@ $('photoFile').addEventListener('change', async ev => {
 // ---------- actions ----------
 function endWorkout(...next) { S.active = null; save(); if (wakeLock && wakeLock.release) wakeLock.release(); go(...next); }
 const R = id => S.routines.find(r => r.id === id);
+// From the Exercises page or mid-workout. Null (after saying why) if the name is empty or taken.
+function makeExercise(name, kind, perDb) {
+  name = name.trim();
+  if (!name) { alert('Enter a name first.'); return null; }
+  if (S.exercises.some(e => e.name.toLowerCase() === name.toLowerCase())) { alert('That exercise already exists. Pick it from the list.'); return null; }
+  const ex = { id: L.uid(), name, kind, inc: kind === 'cardio' ? 0 : 2.5, rest: L.DEFAULT_REST, countWarm: false, perDb: kind === 'strength' && perDb };
+  S.exercises.push(ex);
+  return ex;
+}
+function swapTo(i, exId) {
+  const old = S.active.entries[i], r = R(S.active.routineId);
+  const tpl = (r && r.items.find(it => it.exId === old.exId)) || { sets: old.sets.filter(s => s.tag !== 'warm').length };
+  S.active.entries[i] = entryFor(exId, { ...tpl, warmups: [] });
+}
 const entryFor = (exId, tpl) => {
   const ex = exOf(exId);
   return L.prefill(S, { exId, sets: tpl.sets || 3, repMin: tpl.repMin || 8, repMax: tpl.repMax || 12, rest: tpl.rest || ex.rest, warmups: tpl.warmups || [] }, ex);
@@ -430,8 +461,14 @@ const ACT = {
     if (!last || (last.done && !confirm('Remove a set you already ticked?'))) return;
     e.sets.pop(); save(); render();
   },
-  delEntry(d) { if (confirm('Remove this exercise from today’s workout?')) { S.active.entries.splice(+d.i, 1); save(); render(); } },
-  restAdj(d) { S.active.restEnd = Math.max(Date.now(), S.active.restEnd) + +d.d * 1000; S.active.beeped = false; save(); render(); },
+  delEntry(d) { if (confirm('Remove this exercise from today’s workout?')) { S.active.entries.splice(+d.i, 1); newFor = null; save(); render(); } },
+  restAdj(d) {
+    const w = S.active, now = Date.now();
+    w.restEnd = Math.max(now, w.restEnd) + +d.d * 1000;
+    w.restLen = Math.max(1, (w.restLen || 0) + +d.d, (w.restEnd - now) / 1000);
+    w.beeped = w.restEnd <= now; // −15 after the ding doesn't ding again
+    save(); render();
+  },
   restSkip() { S.active.restEnd = null; save(); render(); },
   photo(d) { pendingPhoto = +d.i; $('photoFile').click(); },
   delPhoto(d) { S.active.entries[+d.i].cardio.photo = null; save(); render(); },
@@ -454,13 +491,14 @@ const ACT = {
     save(); go('finish', w.id, '0');
   },
   delWorkout(d) { if (confirm('Delete this workout from your history? This can’t be undone.')) { S.workouts = S.workouts.filter(w => w.id !== d.id); save(); go('history'); } },
-  addExercise() {
-    const name = $('newExName').value.trim(), kind = $('newExKind').value;
-    if (!name) return alert('Enter a name first.');
-    if (S.exercises.some(e => e.name.toLowerCase() === name.toLowerCase())) return alert('That exercise already exists.');
-    S.exercises.push({ id: L.uid(), name, kind, inc: kind === 'cardio' ? 0 : 2.5, rest: L.DEFAULT_REST, countWarm: false });
-    save(); render();
+  addExercise() { if (makeExercise($('newExName').value, $('newExKind').value, $('newExDb').checked)) { save(); render(); } },
+  newSave() {
+    const ex = makeExercise($('nxName').value, $('nxKind').value, $('nxDb').checked);
+    if (!ex) return;
+    if (newFor >= 0) swapTo(newFor, ex.id); else S.active.entries.push(entryFor(ex.id, {}));
+    newFor = null; save(); render();
   },
+  newCancel() { newFor = null; render(); },
   delExercise(d) { if (confirm('Delete this exercise?')) { S.exercises = S.exercises.filter(e => e.id !== d.id); save(); go('exercises'); } },
   backup,
   restore: () => $('restoreFile').click(),
@@ -499,16 +537,16 @@ const FIELD = {
   cardio: (d, t) => { S.active.entries[+d.i].cardio[d.k] = t.value.trim(); save(); },
   entryRest: (d, t) => { S.active.entries[+d.i].rest = +t.value; save(); },
   swap: (d, t) => {
-    if (!t.value) return;
-    const old = S.active.entries[+d.i], r = R(S.active.routineId);
-    const tpl = (r && r.items.find(i => i.exId === old.exId)) || { sets: old.sets.filter(s => s.tag !== 'warm').length };
-    S.active.entries[+d.i] = entryFor(t.value, { ...tpl, warmups: [] });
-    save(); render();
+    if (t.value === 'new') { newFor = +d.i; render(); }
+    else if (t.value) { swapTo(+d.i, t.value); save(); render(); }
   },
-  addEntry: (d, t) => { if (!t.value) return; S.active.entries.push(entryFor(t.value, {})); save(); render(); },
+  addEntry: (d, t) => {
+    if (t.value === 'new') { newFor = -1; render(); }
+    else if (t.value) { S.active.entries.push(entryFor(t.value, {})); save(); render(); }
+  },
   note: (d, t) => { S.exercises.find(e => e.id === d.id).note = t.value.trim(); save(); },
   exName: (d, t) => { const v = t.value.trim(); if (v) { S.exercises.find(e => e.id === d.id).name = v; save(); } },
-  exProp: (d, t) => { const ex = S.exercises.find(e => e.id === d.id); ex[d.k] = d.k === 'countWarm' ? t.checked : +t.value; save(); render(); },
+  exProp: (d, t) => { const ex = S.exercises.find(e => e.id === d.id); ex[d.k] = t.type === 'checkbox' ? t.checked : +t.value; save(); render(); },
 };
 
 document.addEventListener('click', e => {
@@ -528,7 +566,7 @@ document.addEventListener('focusin', e => { const t = e.target; if (t.classList.
   try {
     const raw = await idb('get');
     S = raw ? JSON.parse(raw) : L.fresh();
-    if (!raw) save();
+    if (!raw || L.migrate(S)) save();
   } catch (e) {
     app.innerHTML = `<div class="card">Could not open your data: ${esc(e.message)}</div>`;
     return;

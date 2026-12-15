@@ -61,7 +61,12 @@ nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(5,8,11,.
 nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mute);font-size:13px;min-height:56px}
 nav button.on{color:var(--blue)}
 .rest{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:linear-gradient(160deg,#1b3a55,#0a1520);border:1px solid #2c4a63;border-radius:18px;padding:10px 12px;max-width:540px;margin:0 auto}
-.rest .t{font-size:32px;font-weight:700;color:#cfeaff;font-variant-numeric:tabular-nums;min-width:96px}
+.rest .t{font-size:64px;font-weight:700;line-height:1;text-align:center;margin:8px 0 2px;color:#cfeaff;font-variant-numeric:tabular-nums}
+.rest .el{font-size:20px;font-weight:600;color:#cfeaff;font-variant-numeric:tabular-nums}
+.rest .m .el{font:inherit;color:#a9c7de}
+.rest.idle{padding:8px 14px}
+.track{height:6px;border-radius:3px;background:#0b1824;overflow:hidden;margin-top:8px}
+.track i{display:block;height:100%;background:var(--blue);transition:width .25s linear}
 .rest.over{border-color:var(--blue);animation:pulse 1s ease-in-out infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 4px rgba(124,196,250,.5)}}
 @media (prefers-reduced-motion:reduce){.rest.over{animation:none}}
