@@ -29,11 +29,11 @@ const dbp = new Promise((res, rej) => {
   r.onsuccess = () => res(r.result);
   r.onerror = () => rej(r.error);
 });
-async function idb(op, val) {
+async function idb(op, key, val) {
   const d = await dbp;
   return new Promise((res, rej) => {
-    const st = d.transaction('kv', op === 'get' ? 'readonly' : 'readwrite').objectStore('kv');
-    const r = op === 'get' ? st.get('state') : st.put(val, 'state');
+    const st = d.transaction('kv', op === 'put' || op === 'delete' ? 'readwrite' : 'readonly').objectStore('kv');
+    const r = op === 'get' ? st.get(key) : op === 'put' ? st.put(val, key) : op === 'delete' ? st.delete(key) : st.getAllKeys();
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
@@ -43,9 +43,22 @@ let saving = false, dirty = false;
 async function save() {
   if (saving) { dirty = true; return; }
   saving = true;
-  try { do { dirty = false; await idb('put', JSON.stringify(S)); } while (dirty); }
+  try { do { dirty = false; await idb('put', 'state', JSON.stringify(S)); } while (dirty); }
   catch (e) { alert('Could not save: ' + e.message); }
   finally { saving = false; }
+}
+// Photos live under their own keys ('p_…'), so saving a set never rewrites them.
+const pics = {}; // photo id -> picture, kept once read or taken
+const pic = async id => id.startsWith('data:') ? id : (pics[id] ??= await idb('get', id));
+// Move photos still inside the data (older versions, backups) out to their own keys. True if any moved.
+async function movePhotos(st) {
+  let moved = false;
+  for (const c of L.photos(st)) if (c.photo.startsWith('data:')) {
+    const id = 'p_' + L.uid();
+    await idb('put', id, c.photo);
+    pics[id] = c.photo; c.photo = id; moved = true;
+  }
+  return moved;
 }
 
 // ---------- navigation ----------
@@ -53,10 +66,13 @@ function go(...v) { view = v; newFor = null; render(); window.scrollTo(0, 0); }
 
 function render() {
   const [name, ...args] = view;
+  const nx = $('nxName') && [$('nxName').value, $('nxKind').value, $('nxDb').checked]; // a half-typed new exercise survives a redraw
   let html = (SCREENS[name] || SCREENS.home)(...args);
   if (name === 'workout' && S.active) html += restBar();
   else if (name !== 'workout') html += nav(name);
   app.innerHTML = html;
+  if (nx && $('nxName')) [$('nxName').value, $('nxKind').value, $('nxDb').checked] = nx;
+  for (const img of app.querySelectorAll('img[data-photo]')) pic(img.dataset.photo).then(u => { if (u) img.src = u; });
 }
 
 function nav(cur) {
@@ -148,7 +164,7 @@ const SCREENS = {
         const f = (k, label, mode) => `<div><label>${label}</label><input class="num" inputmode="${mode}" data-f="cardio" data-k="${k}" data-i="${ei}" value="${esc(c[k])}"></div>`;
         h += `<div class="grid2">${f('min', 'Minutes', 'decimal')}${f('km', 'Distance (km)', 'decimal')}${f('level', 'Level / incline', 'decimal')}${f('kcal', 'Calories', 'numeric')}</div>
           <div class="row" style="margin-top:10px"><button class="sm" data-act="photo" data-i="${ei}">${c.photo ? 'Retake photo' : 'Photo of machine'}</button>${c.photo ? `<button class="sm danger" data-act="delPhoto" data-i="${ei}">Remove photo</button>` : ''}</div>
-          ${c.photo ? `<img class="photo" src="${esc(c.photo)}" alt="Machine screen">` : ''}`;
+          ${c.photo ? `<img class="photo" data-photo="${esc(c.photo)}" alt="Machine screen">` : ''}`;
       } else {
         const lastSets = last ? last.sets : [];
         if (lastSets.length) h += `<p class="m" style="margin:4px 0 0">last: ${lastSets.map(fmtSet).join('  ')}</p>`;
@@ -213,7 +229,7 @@ const SCREENS = {
     for (const e of w.entries) {
       const ex = exOf(e.exId);
       h += `<div class="card"><div class="row sp"><h2 class="grow" data-act="go" data-v="ex" data-id="${ex.id}" style="cursor:pointer">${esc(ex.name)} ›</h2></div>`;
-      if (e.cardio) h += `<p class="m">${summary(e)}</p>${e.cardio.photo ? `<img class="photo" src="${esc(e.cardio.photo)}" alt="Machine screen">` : ''}`;
+      if (e.cardio) h += `<p class="m">${summary(e)}</p>${e.cardio.photo ? `<img class="photo" data-photo="${esc(e.cardio.photo)}" alt="Machine screen">` : ''}`;
       else h += e.sets.map(s => `<div class="row sp m" style="padding:3px 0"><span>${s.tag === 'work' ? 'set' : s.tag}</span><span>${fmtSet(s)}${s.pr ? ' <span class="badge">PR</span>' : ''}</span></div>`).join('');
       h += `</div>`;
     }
@@ -312,7 +328,7 @@ function beep() {
 }
 setInterval(() => {
   const w = S && S.active;
-  if (!w || view[0] !== 'workout') return;
+  if (!w) return; // runs on every screen, so the ding comes even off the workout
   const el = $('elapsed');
   if (el) el.textContent = fmtT((Date.now() - w.start) / 1000);
   if (!w.restEnd) return;
@@ -348,7 +364,9 @@ for (const t of ['touchend', 'click']) document.addEventListener(t, unlock, { ca
 // ---------- backup ----------
 async function backup() {
   const name = `gym-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  const file = new File([JSON.stringify(S)], name, { type: 'application/json' });
+  const copy = JSON.parse(JSON.stringify(S)); // photos go inside the file, so a backup restores on its own
+  for (const c of L.photos(copy)) c.photo = (await pic(c.photo)) || null;
+  const file = new File([JSON.stringify(copy)], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); }
     catch (e) { if (e.name === 'AbortError') return; alert('Backup failed: ' + e.message); return; }
@@ -366,7 +384,7 @@ $('restoreFile').addEventListener('change', async ev => {
   try { data = JSON.parse(await f.text()); } catch { return alert('That file is not a gym backup.'); }
   if (!L.validate(data)) return alert('That file is not a gym backup.');
   if (!confirm(`Replace everything on this phone with the backup (${data.workouts.length} workouts, ${data.routines.length} routines)?`)) return;
-  L.migrate(data); S = data; save(); go('home');
+  L.migrate(data); await movePhotos(data).catch(() => {}); S = data; save(); go('home');
 });
 
 function shrink(file) {
@@ -387,17 +405,22 @@ function shrink(file) {
 $('photoFile').addEventListener('change', async ev => {
   const f = ev.target.files[0]; ev.target.value = '';
   if (!f || pendingPhoto === null || !S.active) return;
-  try { S.active.entries[pendingPhoto].cardio.photo = await shrink(f); save(); render(); } catch (e) { alert(e.message); }
+  try {
+    const url = await shrink(f), id = 'p_' + L.uid();
+    await idb('put', id, url); pics[id] = url;
+    S.active.entries[pendingPhoto].cardio.photo = id; save(); render();
+  } catch (e) { alert(e.message); }
 });
 
 // ---------- actions ----------
 function endWorkout(...next) { S.active = null; save(); if (wakeLock && wakeLock.release) wakeLock.release(); go(...next); }
 const R = id => S.routines.find(r => r.id === id);
+const taken = (name, self) => S.exercises.some(e => e !== self && e.name.toLowerCase() === name.toLowerCase());
 // From the Exercises page or mid-workout. Null (after saying why) if the name is empty or taken.
 function makeExercise(name, kind, perDb) {
   name = name.trim();
   if (!name) { alert('Enter a name first.'); return null; }
-  if (S.exercises.some(e => e.name.toLowerCase() === name.toLowerCase())) { alert('That exercise already exists. Pick it from the list.'); return null; }
+  if (taken(name)) { alert('That exercise already exists. Pick it from the list.'); return null; }
   const ex = { id: L.uid(), name, kind, inc: kind === 'cardio' ? 0 : 2.5, rest: L.DEFAULT_REST, countWarm: false, perDb: kind === 'strength' && perDb };
   S.exercises.push(ex);
   return ex;
@@ -405,7 +428,7 @@ function makeExercise(name, kind, perDb) {
 function swapTo(i, exId) {
   const old = S.active.entries[i], r = R(S.active.routineId);
   const tpl = (r && r.items.find(it => it.exId === old.exId)) || { sets: old.sets.filter(s => s.tag !== 'warm').length };
-  S.active.entries[i] = entryFor(exId, { ...tpl, warmups: [] });
+  L.swap(S.active.entries, i, entryFor(exId, { ...tpl, warmups: [] }));
 }
 const entryFor = (exId, tpl) => {
   const ex = exOf(exId);
@@ -463,9 +486,9 @@ const ACT = {
   },
   delEntry(d) { if (confirm('Remove this exercise from today’s workout?')) { S.active.entries.splice(+d.i, 1); newFor = null; save(); render(); } },
   restAdj(d) {
-    const w = S.active, now = Date.now();
+    const w = S.active, now = Date.now(), over = w.restEnd <= now;
     w.restEnd = Math.max(now, w.restEnd) + +d.d * 1000;
-    w.restLen = Math.max(1, (w.restLen || 0) + +d.d, (w.restEnd - now) / 1000);
+    w.restLen = Math.max(1, over ? +d.d : Math.max((w.restLen || 0) + +d.d, (w.restEnd - now) / 1000));
     w.beeped = w.restEnd <= now; // −15 after the ding doesn't ding again
     save(); render();
   },
@@ -545,7 +568,12 @@ const FIELD = {
     else if (t.value) { S.active.entries.push(entryFor(t.value, {})); save(); render(); }
   },
   note: (d, t) => { S.exercises.find(e => e.id === d.id).note = t.value.trim(); save(); },
-  exName: (d, t) => { const v = t.value.trim(); if (v) { S.exercises.find(e => e.id === d.id).name = v; save(); } },
+  exName: (d, t) => {
+    const v = t.value.trim(), ex = S.exercises.find(e => e.id === d.id);
+    if (v && !taken(v, ex)) { ex.name = v; save(); return; }
+    if (v) alert('Another exercise already has that name.');
+    t.value = ex.name;
+  },
   exProp: (d, t) => { const ex = S.exercises.find(e => e.id === d.id); ex[d.k] = t.type === 'checkbox' ? t.checked : +t.value; save(); render(); },
 };
 
@@ -564,9 +592,13 @@ document.addEventListener('focusin', e => { const t = e.target; if (t.classList.
 // ---------- boot ----------
 (async () => {
   try {
-    const raw = await idb('get');
+    const raw = await idb('get', 'state');
     S = raw ? JSON.parse(raw) : L.fresh();
-    if (!raw || L.migrate(S)) save();
+    const moved = await movePhotos(S).catch(() => true); // a failed move keeps the rest inside the data, which still works
+    if (!raw || L.migrate(S) || moved) save();
+    // Photos nothing points to any more (deleted, discarded, retaken, restored over) go once at start.
+    const used = new Set(L.photos(S).map(c => c.photo));
+    for (const k of await idb('keys')) if (k.startsWith('p_') && !used.has(k)) idb('delete', k);
   } catch (e) {
     app.innerHTML = `<div class="card">Could not open your data: ${esc(e.message)}</div>`;
     return;

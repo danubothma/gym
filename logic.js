@@ -97,8 +97,17 @@ L.nextRoutine = state => {
 // What Finish keeps: ticked sets only, and only exercises with something logged,
 // so "last time" never points at a skipped exercise.
 L.finishEntries = entries => entries
-  .map(e => ({ exId: e.exId, rest: e.rest, sets: e.sets.filter(s => s.done).map(({ kg, reps, tag, pr }) => ({ kg, reps, tag, done: true, pr: !!pr })), ...(e.cardio ? { cardio: e.cardio } : {}) }))
+  .map(e => ({ exId: e.exId, sets: e.sets.filter(s => s.done).map(({ kg, reps, tag, pr }) => ({ kg, reps, tag, done: true, pr: !!pr })), ...(e.cardio ? { cardio: e.cardio } : {}) }))
   .filter(e => e.sets.length || (e.cardio && Object.values(e.cardio).some(Boolean)));
+
+// Swap entry i for a new one. An exercise with anything logged stays, and the new one goes right after it.
+L.swap = (entries, i, entry) => {
+  const logged = L.finishEntries([entries[i]]).length > 0;
+  entries.splice(logged ? i + 1 : i, logged ? 0 : 1, entry);
+};
+
+// Every cardio entry with a photo, in finished workouts and the one in progress.
+L.photos = st => [...st.workouts, ...(st.active ? [st.active] : [])].flatMap(w => w.entries).map(e => e.cardio).filter(c => c && c.photo);
 
 L.volume = (w, exById) => w.entries.reduce((t, e) => {
   const ex = exById[e.exId];

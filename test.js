@@ -119,6 +119,24 @@ assert.strictEqual(L.starter().find(e => e.name === 'Lateral raise').perDb, true
 assert.strictEqual(L.starter().find(e => e.name === 'Goblet squat').perDb, false);
 assert.strictEqual(L.starter().find(e => e.name === 'Bench press').perDb, false);
 
+// swap: an exercise with a ticked set stays and the new one goes after it; an untouched one is replaced
+const open = { kg: 60, reps: 8, tag: 'work', done: false }, sub = { exId: 'n', sets: [] };
+let ents = [{ exId: 'b', sets: [set(60, 8), open] }, { exId: 'z', sets: [] }];
+L.swap(ents, 0, sub);
+assert.deepStrictEqual(ents.map(e => e.exId), ['b', 'n', 'z']);
+ents = [{ exId: 'b', sets: [open] }, { exId: 'z', sets: [] }];
+L.swap(ents, 0, sub);
+assert.deepStrictEqual(ents.map(e => e.exId), ['n', 'z']);
+ents = [{ exId: 't', sets: [], cardio: { ...L.newCardio(), min: '20' } }];
+L.swap(ents, 0, sub);
+assert.deepStrictEqual(ents.map(e => e.exId), ['t', 'n']);
+
+// photos: found in finished workouts and the one in progress, nowhere else
+const ph = { workouts: [{ entries: [{ exId: 't', sets: [], cardio: { photo: 'p_1' } }, { exId: 'b', sets: [] }] }],
+  active: { entries: [{ exId: 't', sets: [], cardio: { photo: null } }, { exId: 'r', sets: [], cardio: { photo: 'data:x' } }] } };
+assert.deepStrictEqual(L.photos(ph).map(c => c.photo), ['p_1', 'data:x']);
+assert.deepStrictEqual(L.photos({ workouts: [], active: null }), []);
+
 // restore guard
 assert.ok(L.validate(L.fresh()));
 assert.ok(!L.validate({ exercises: [] }));
