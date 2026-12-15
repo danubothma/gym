@@ -598,7 +598,7 @@ document.addEventListener('focusin', e => { const t = e.target; if (t.classList.
     if (!raw || L.migrate(S) || moved) save();
     // Photos nothing points to any more (deleted, discarded, retaken, restored over) go once at start.
     const used = new Set(L.photos(S).map(c => c.photo));
-    for (const k of await idb('keys')) if (k.startsWith('p_') && !used.has(k)) idb('delete', k);
+    for (const k of await idb('keys').catch(() => [])) if (k.startsWith('p_') && !used.has(k)) idb('delete', k);
   } catch (e) {
     app.innerHTML = `<div class="card">Could not open your data: ${esc(e.message)}</div>`;
     return;
