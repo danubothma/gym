@@ -5,6 +5,8 @@ let pendingPhoto = null;
 let audio = null;
 let wakeLock = null;
 let newFor = null; // workout entry showing the new-exercise form; -1 = the Add form at the bottom
+let openKey = null; // 'entry:set' of a ticked set opened again to fix a number
+let io = null; // watches the "up next" card to show or hide the docked timer
 const $ = id => document.getElementById(id);
 const app = $('app');
 
@@ -62,16 +64,23 @@ async function movePhotos(st) {
 }
 
 // ---------- navigation ----------
-function go(...v) { view = v; newFor = null; render(); window.scrollTo(0, 0); }
+function go(...v) { view = v; newFor = openKey = null; render(); window.scrollTo(0, 0); }
 
 function render() {
   const [name, ...args] = view;
   const nx = $('nxName') && [$('nxName').value, $('nxKind').value, $('nxDb').checked]; // a half-typed new exercise survives a redraw
   let html = (SCREENS[name] || SCREENS.home)(...args);
-  if (name === 'workout' && S.active) html += restBar();
+  if (name === 'workout' && S.active) html += strip(S.active);
   else if (name !== 'workout') html += nav(name);
   app.innerHTML = html;
   if (nx && $('nxName')) [$('nxName').value, $('nxKind').value, $('nxDb').checked] = nx;
+  if (io) io.disconnect();
+  const card = $('next'), st = $('strip');
+  if (card && st && card.classList.contains('resting')) { // the docked copy shows only while the card is off screen
+    st.hidden = true;
+    io = new IntersectionObserver(([en]) => { st.hidden = en.intersectionRatio >= 0.6; }, { threshold: [0, 0.6] });
+    io.observe(card);
+  }
   for (const img of app.querySelectorAll('img[data-photo]')) pic(img.dataset.photo).then(u => { if (u) img.src = u; });
 }
 
@@ -152,7 +161,10 @@ const SCREENS = {
   workout() {
     const w = S.active;
     if (!w) return SCREENS.home();
-    let h = `<div class="row sp"><button class="ghost" data-act="go" data-v="home">‹ Home</button></div><h1>${esc(w.name)}</h1>`;
+    const nx = L.nextSet(w.entries, Math.max(0, w.entries.findIndex(e => e.exId === w.cur)));
+    let h = `<div class="row sp"><button class="ghost" data-act="go" data-v="home">‹ Home</button><button class="pill" data-act="finish">Finish</button></div>
+      <div class="row sp" style="align-items:flex-end"><h1 class="grow" style="margin-bottom:0">${esc(w.name)}</h1><span class="clock" id="elapsed">${fmtT((Date.now() - w.start) / 1000)}</span></div>
+      <p class="m" style="margin:2px 0 14px">${L.finishEntries(w.entries).length} of ${w.entries.length} exercises · ${Math.round(L.volume(w, exMap())).toLocaleString('en-ZA')} kg</p>`;
     let hinted = false;
     w.entries.forEach((e, ei) => {
       const ex = exOf(e.exId);
@@ -168,19 +180,31 @@ const SCREENS = {
       } else {
         const lastSets = last ? last.sets : [];
         if (lastSets.length) h += `<p class="m" style="margin:4px 0 0">last: ${lastSets.map(fmtSet).join('  ')}</p>`;
-        h += `<div class="sets"><span class="m">set</span><span class="m">last</span><span class="m" style="text-align:center${ex.perDb ? ';color:var(--blue)">kg each' : '">kg'}</span><span class="m" style="text-align:center">reps</span><span></span></div>`;
+        const kgHead = ex.perDb ? 'kg each' : 'kg';
         // line up "last" by group: warm-ups against last warm-ups, the rest in order
         const lastWarm = lastSets.filter(s => s.tag === 'warm'), lastRest = lastSets.filter(s => s.tag !== 'warm');
-        let n = 0, wi = 0, ri = 0;
+        let n = 0, wi = 0, ri = 0, headed = false;
         e.sets.forEach((s, si) => {
           const label = s.tag === 'warm' ? 'W' : s.tag === 'drop' ? 'D' : s.tag === 'fail' ? 'F' : String(++n);
           const ls = s.tag === 'warm' ? lastWarm[wi++] : lastRest[ri++];
-          h += `<div class="sets ${s.done ? '' : 'dim'}">
-            <button class="tag ${s.tag}" data-act="tag" data-i="${ei}" data-j="${si}" aria-label="Set type">${label}</button>
-            <span class="m">${ls ? fmtSet(ls) : '–'}</span>
-            <input class="num" inputmode="decimal" data-f="set" data-k="kg" data-i="${ei}" data-j="${si}" value="${fmtKg(s.kg)}" aria-label="kg">
-            <input class="num" inputmode="numeric" data-f="set" data-k="reps" data-i="${ei}" data-j="${si}" value="${s.reps}" aria-label="reps">
-            <button class="tick ${s.done ? (s.pr ? 'pr' : 'on') : ''}" data-act="tick" data-i="${ei}" data-j="${si}" aria-label="Done">${s.done ? (s.pr ? 'PR' : '✓') : ''}</button></div>`;
+          const at = `data-i="${ei}" data-j="${si}"`, box = (k, mode, v) => `<input class="num" inputmode="${mode}" data-f="set" data-k="${k}" ${at} value="${v}" aria-label="${k}">`;
+          if (s.done && openKey !== ei + ':' + si) { // done: one quiet line; tap it to fix a number
+            h += `<div class="done" data-act="openSet" ${at}><span class="m">${label}</span><span class="grow">${fmtSet(s)}${ex.perDb ? ' <span class="m">each</span>' : ''}${s.pr ? ' <span class="badge">PR</span>' : ''}</span>
+              <button class="tick ${s.pr ? 'pr' : 'on'}" data-act="tick" ${at} aria-label="Untick">✓</button></div>`;
+          } else if (nx && nx.i === ei && nx.j === si) { // up next: big, with the rest timer inside
+            const name = s.tag === 'warm' ? 'warm-up' : s.tag === 'drop' ? 'drop set' : s.tag === 'fail' ? 'to failure' : 'set ' + n;
+            h += `<div class="next ${w.restEnd ? 'resting' : ''} ${w.restEnd && w.restEnd <= Date.now() ? 'over' : ''}" id="next">
+              <div class="row sp"><button class="nlab ${s.tag}" data-act="tag" ${at} aria-label="Set type">Up next · ${name}</button><span class="m">${ls ? 'last ' + fmtSet(ls) : ''}</span></div>
+              <div class="nbig">${box('kg', 'decimal', fmtKg(s.kg))}<span>${kgHead} ×</span>${box('reps', 'numeric', s.reps)}<button class="tick big" data-act="tick" ${at} aria-label="Done">✓</button></div>
+              ${w.restEnd ? restTimer(w) : ''}</div>`;
+          } else {
+            if (!headed) h += `<div class="sets"><span class="m">set</span><span class="m">last</span><span class="m" style="text-align:center${ex.perDb ? ';color:var(--blue)' : ''}">${kgHead}</span><span class="m" style="text-align:center">reps</span><span></span></div>`;
+            headed = true;
+            h += `<div class="sets ${s.done ? '' : 'dim'}">
+              <button class="tag ${s.tag}" data-act="tag" ${at} aria-label="Set type">${label}</button>
+              <span class="m">${ls ? fmtSet(ls) : '–'}</span>${box('kg', 'decimal', fmtKg(s.kg))}${box('reps', 'numeric', s.reps)}
+              <button class="tick ${s.done ? (s.pr ? 'pr' : 'on') : ''}" data-act="tick" ${at} aria-label="Done">${s.done ? (s.pr ? 'PR' : '✓') : ''}</button></div>`;
+          }
         });
         h += `<div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="sm" data-act="addSet" data-i="${ei}">+ Set</button><button class="sm" data-act="delSet" data-i="${ei}">− Set</button>
           <span class="m grow" style="text-align:right">rest</span><select class="sm" style="width:auto;min-height:36px;padding:4px 8px" data-f="entryRest" data-i="${ei}">${restOptions(e.rest)}</select></div>
@@ -221,18 +245,26 @@ const SCREENS = {
     return h;
   },
 
-  wk(id) {
+  // A finished workout. Edit turns the sets into kg and reps boxes, to fix a number typed wrong.
+  wk(id, edit) {
     const w = S.workouts.find(x => x.id === id);
     if (!w) return SCREENS.history();
-    let h = `<div class="row sp"><button class="ghost" data-act="go" data-v="history">‹ History</button><button class="ghost danger" data-act="delWorkout" data-id="${w.id}">Delete</button></div>
-      <p class="m">${esc(day(w.start))} · ${Math.round((w.end - w.start) / 6e4)} min</p><h1>${esc(w.name)}</h1>`;
-    for (const e of w.entries) {
-      const ex = exOf(e.exId);
-      h += `<div class="card"><div class="row sp"><h2 class="grow" data-act="go" data-v="ex" data-id="${ex.id}" style="cursor:pointer">${esc(ex.name)} ›</h2></div>`;
+    edit = edit === '1';
+    let h = edit ? `<div class="row sp"><span class="m">editing</span><button class="pill" data-act="go" data-v="wk" data-id="${w.id}">Done</button></div>`
+      : `<div class="row sp"><button class="ghost" data-act="go" data-v="history">‹ History</button><div class="row"><button class="ghost" data-act="go" data-v="wk" data-id="${w.id}" data-c="1">Edit</button><button class="ghost danger" data-act="delWorkout" data-id="${w.id}">Delete</button></div></div>`;
+    h += `<p class="m">${esc(day(w.start))} · ${Math.round((w.end - w.start) / 6e4)} min</p><h1>${esc(w.name)}</h1>`;
+    w.entries.forEach((e, ei) => {
+      const ex = exOf(e.exId), tag = s => s.tag === 'work' ? 'set' : s.tag;
+      h += `<div class="card"><div class="row sp"><h2 class="grow" ${edit ? '' : `data-act="go" data-v="ex" data-id="${ex.id}" style="cursor:pointer"`}>${esc(ex.name)}${edit ? '' : ' ›'}</h2></div>`;
       if (e.cardio) h += `<p class="m">${summary(e)}</p>${e.cardio.photo ? `<img class="photo" data-photo="${esc(e.cardio.photo)}" alt="Machine screen">` : ''}`;
-      else h += e.sets.map(s => `<div class="row sp m" style="padding:3px 0"><span>${s.tag === 'work' ? 'set' : s.tag}</span><span>${fmtSet(s)}${s.pr ? ' <span class="badge">PR</span>' : ''}</span></div>`).join('');
+      else if (edit) h += `<div class="esets m"><span></span><span>${ex.perDb ? 'kg each' : 'kg'}</span><span>reps</span></div>` + e.sets.map((s, sj) => {
+        const box = (k, mode, v) => `<input class="num" inputmode="${mode}" data-f="pset" data-w="${w.id}" data-i="${ei}" data-j="${sj}" data-k="${k}" value="${v}" aria-label="${k}">`;
+        return `<div class="esets"><span class="m">${tag(s)}</span>${box('kg', 'decimal', fmtKg(s.kg))}${box('reps', 'numeric', s.reps)}</div>`;
+      }).join('');
+      else h += e.sets.map(s => `<div class="row sp m" style="padding:3px 0"><span>${tag(s)}</span><span>${fmtSet(s)}${s.pr ? ' <span class="badge">PR</span>' : ''}</span></div>`).join('');
       h += `</div>`;
-    }
+    });
+    if (edit) h += `<p class="m" style="text-align:center">PR badges are checked again when you're done.</p>`;
     return h;
   },
 
@@ -306,15 +338,21 @@ function chart(pts) {
 }
 
 // ---------- rest timer ----------
-// Always shown in a workout: total time, plus a big countdown and a shrinking bar while resting.
-const restPct = w => Math.max(0, Math.min(100, (w.restEnd - Date.now()) / 10 / (w.restLen || 1)));
-function restBar() {
-  const w = S.active, el = `<span class="el" id="elapsed">${fmtT((Date.now() - w.start) / 1000)}</span>`;
-  if (!w.restEnd) return `<div class="rest idle" id="rest"><div class="row sp"><span class="m">workout</span>${el}</div></div>`;
-  const left = (w.restEnd - Date.now()) / 1000;
-  return `<div class="rest ${left <= 0 ? 'over' : ''}" id="rest"><div class="row sp"><span class="m">workout ${el}</span>
-    <div class="row"><button class="sm" data-act="restAdj" data-d="-15">−15</button><button class="sm" data-act="restAdj" data-d="15">+15</button><button class="sm" data-act="restSkip">Skip</button></div></div>
-    <div class="t" id="restT">${left > 0 ? fmtT(left) : 'Go'}</div><div class="track"><i id="restF" style="width:${restPct(w)}%"></i></div></div>`;
+// Lives in the "up next" card: the time left, and one block per 15 s that goes out as the rest runs.
+// A slim copy docks at the bottom whenever that card is off screen.
+function restTimer(w) {
+  const left = (w.restEnd - Date.now()) / 1000, lit = Math.ceil(left / 15);
+  const blocks = Array.from({ length: Math.max(1, Math.ceil((w.restLen || 0) / 15)) }, (_, k) => `<i data-k="${k}" class="${k < lit ? 'on' : ''}"></i>`).join('');
+  return `<div class="trow"><span class="restT">${left > 0 ? fmtT(left) : 'Go'}</span><div class="blocks">${blocks}</div></div>
+    <div class="tbtn"><button class="sm" data-act="restAdj" data-d="-15">−15</button><button class="sm" data-act="restAdj" data-d="15">+15</button><button class="sm pill" data-act="restSkip">Start now</button></div>`;
+}
+const strip = w => w.restEnd ? `<div class="rest resting ${w.restEnd <= Date.now() ? 'over' : ''}" id="strip">${restTimer(w)}</div>` : '';
+// Every 250 ms: count down and put blocks out without redrawing, so typing in a box is never interrupted.
+function paintRest(left) {
+  const lit = Math.ceil(left / 15);
+  for (const b of app.querySelectorAll('.blocks i')) b.classList.toggle('on', +b.dataset.k < lit);
+  for (const t of app.querySelectorAll('.restT')) t.textContent = left > 0 ? fmtT(left) : 'Go';
+  for (const r of app.querySelectorAll('.resting')) r.classList.toggle('over', left <= 0);
 }
 function startRest(sec) { S.active.restEnd = Date.now() + sec * 1000; S.active.restLen = sec; S.active.beeped = false; }
 function beep() {
@@ -332,11 +370,14 @@ setInterval(() => {
   const el = $('elapsed');
   if (el) el.textContent = fmtT((Date.now() - w.start) / 1000);
   if (!w.restEnd) return;
-  const left = (w.restEnd - Date.now()) / 1000, t = $('restT'), f = $('restF');
-  if (f) f.style.width = restPct(w) + '%';
-  if (left <= 0 && !w.beeped) { w.beeped = true; beep(); save(); if (t) { t.textContent = 'Go'; $('rest').classList.add('over'); } return; }
-  if (left < -60) { w.restEnd = null; save(); const r = $('rest'); if (r) r.outerHTML = restBar(); return; }
-  if (t && left > 0) t.textContent = fmtT(left);
+  const left = (w.restEnd - Date.now()) / 1000;
+  if (left <= 0 && !w.beeped) { w.beeped = true; beep(); save(); }
+  if (left < -60) { // a minute after Go the timer steps aside (on the next redraw if you're typing)
+    w.restEnd = null; save();
+    if (view[0] === 'workout' && !document.activeElement?.matches('input,select')) render();
+    return;
+  }
+  paintRest(left);
 }, 250);
 
 async function keepAwake() {
@@ -466,9 +507,10 @@ const ACT = {
     const e = S.active.entries[+d.i], s = e.sets[+d.j];
     s.done = !s.done;
     s.pr = s.done && L.isPR(S, exOf(e.exId), e, s);
-    if (s.done) startRest(s.tag === 'warm' ? Math.min(60, e.rest) : e.rest);
-    save(); render();
+    if (s.done) { startRest(s.tag === 'warm' ? Math.min(60, e.rest) : e.rest); S.active.cur = e.exId; }
+    openKey = null; save(); render();
   },
+  openSet(d) { openKey = d.i + ':' + d.j; render(); },
   tag(d) {
     const s = S.active.entries[+d.i].sets[+d.j], order = ['work', 'warm', 'drop', 'fail'];
     s.tag = order[(order.indexOf(s.tag) + 1) % order.length];
@@ -555,6 +597,14 @@ const FIELD = {
       const b = document.querySelector(`button[data-act=tick][data-i="${d.i}"][data-j="${d.j}"]`);
       if (b) { b.className = 'tick ' + (s.pr ? 'pr' : 'on'); b.textContent = s.pr ? 'PR' : '✓'; }
     }
+    save();
+  },
+  // Fixing a set in a past workout: PR badges are re-marked for that exercise, history and today's workout.
+  pset: (d, t) => {
+    const e = S.workouts.find(w => w.id === d.w).entries[+d.i], s = e.sets[+d.j], ex = exOf(e.exId);
+    s[d.k] = d.k === 'reps' ? Math.round(num(t.value)) : num(t.value);
+    L.rePR(S, ex);
+    if (S.active) for (const a of S.active.entries) if (a.exId === e.exId) for (const x of a.sets) if (x.done) x.pr = L.isPR(S, ex, a, x);
     save();
   },
   cardio: (d, t) => { S.active.entries[+d.i].cardio[d.k] = t.value.trim(); save(); },

@@ -41,6 +41,30 @@ L.isPR = (state, ex, entry, set) => {
   return set.reps > 0 && (set.kg > maxKg || L.e1rm(set) > bestE + 1e-9);
 };
 
+// Re-mark the PR badges of one exercise across its history, oldest first, after a past set was corrected.
+// Same rule as isPR: beat every earlier counted set; the first session has nothing to beat.
+L.rePR = (state, ex) => {
+  let maxKg = 0, bestE = 0, any = false;
+  for (const { e } of L.history(state, ex.id).reverse()) {
+    const first = !any;
+    for (const s of e.sets) {
+      const c = L.counted(s, ex) && s.reps > 0;
+      s.pr = !first && c && (s.kg > maxKg || L.e1rm(s) > bestE + 1e-9);
+      if (c) { maxKg = Math.max(maxKg, s.kg); bestE = Math.max(bestE, L.e1rm(s)); any = true; }
+    }
+  }
+};
+
+// The set to do next: the first open set in the exercise ticked last, else in the ones after it, then before it.
+L.nextSet = (entries, from = 0) => {
+  for (let k = 0; k < entries.length; k++) {
+    const i = (from + k) % entries.length, e = entries[i];
+    const j = e.cardio ? -1 : e.sets.findIndex(s => !s.done);
+    if (j >= 0) return { i, j };
+  }
+  return null;
+};
+
 const isWork = s => s.tag === 'work' || s.tag === 'fail';
 
 // Next weight: top of rep range on every working set -> + increment.
