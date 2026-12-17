@@ -320,6 +320,9 @@ const newExForm = label => `<div class="card" style="margin:10px 0 0;background:
 const finder = (to, rid = '') => `<label>Add exercise</label><input id="find" data-to="${to}" data-id="${rid}" placeholder="Search, like rdl or lat pull" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><div id="hits"></div>`;
 function showHits(t) {
   const q = t.value.trim(), f = L.find(q, S.exercises, LIB), box = $('hits');
+  // one card per exercise: "last time" and PRs only read the first, so ones already here aren't offered again
+  const have = new Set((t.dataset.to === 'item' ? R(t.dataset.id).items : S.active.entries).map(x => x.exId));
+  f.mine = f.mine.filter(e => !have.has(e.id));
   const mine = f.mine.slice(0, 6), lib = f.lib.slice(0, 6 - mine.length), more = f.mine.length + f.lib.length - mine.length - lib.length;
   const row = (src, k, name, sub) => `<div class="list-item" data-act="pick" data-src="${src}" data-k="${k}"><div>${esc(name)}<div class="m">${esc(sub)}</div></div><span class="plus">+</span></div>`;
   const last = e => {
@@ -526,15 +529,15 @@ const ACT = {
   tick(d) {
     const e = S.active.entries[+d.i], s = e.sets[+d.j];
     s.done = !s.done;
-    s.pr = s.done && L.isPR(S, exOf(e.exId), e, s);
+    L.markPRs(S, exOf(e.exId));
     if (s.done) { startRest(s.tag === 'warm' ? Math.min(60, e.rest) : e.rest); S.active.cur = e.exId; }
     openKey = null; save(); render();
   },
   openSet(d) { openKey = d.i + ':' + d.j; render(); },
   tag(d) {
-    const s = S.active.entries[+d.i].sets[+d.j], order = ['work', 'warm', 'drop', 'fail'];
+    const e = S.active.entries[+d.i], s = e.sets[+d.j], order = ['work', 'warm', 'drop', 'fail'];
     s.tag = order[(order.indexOf(s.tag) + 1) % order.length];
-    save(); render();
+    L.markPRs(S, exOf(e.exId)); save(); render();
   },
   addSet(d) {
     const e = S.active.entries[+d.i], prev = e.sets[e.sets.length - 1];
@@ -575,7 +578,13 @@ const ACT = {
     r.items = w.plan.map(p => r.items.find(i => i.exId === p.exId) || { exId: p.exId, sets: p.sets || 3, repMin: 8, repMax: 12, rest: p.rest, warmups: [] });
     save(); go('finish', w.id, '0');
   },
-  delWorkout(d) { if (confirm('Delete this workout from your history? This can’t be undone.')) { S.workouts = S.workouts.filter(w => w.id !== d.id); save(); go('history'); } },
+  delWorkout(d) {
+    if (!confirm('Delete this workout from your history? This can’t be undone.')) return;
+    const w = S.workouts.find(x => x.id === d.id);
+    S.workouts = S.workouts.filter(x => x !== w);
+    for (const id of new Set(w.entries.map(e => e.exId))) L.markPRs(S, exOf(id));
+    save(); go('history');
+  },
   addExercise() { if (makeExercise($('newExName').value, $('newExKind').value, $('newExDb').checked)) { save(); render(); } },
   newSave() {
     const ex = makeExercise($('nxName').value, $('nxKind').value, $('nxDb').checked);
@@ -593,7 +602,7 @@ const ACT = {
       return;
     }
     let ex = exOf(d.k);
-    if (d.src === 'lib') { const r = LIB[+d.k]; ex = makeExercise(r[0], 'strength', !!r[3]); if (!ex) return; }
+    if (d.src === 'lib') { const r = LIB[+d.k]; ex = makeExercise(r[0], r[3] === 2 ? 'cardio' : 'strength', r[3] === 1); if (!ex) return; }
     if (t.dataset.to === 'item') addItem(t.dataset.id, ex); else S.active.entries.push(entryFor(ex.id, {}));
     save(); render();
   },
@@ -619,8 +628,8 @@ const FIELD = {
         const el = document.querySelector(`input[data-f=set][data-k=kg][data-i="${d.i}"][data-j="${j}"]`);
         if (el) el.value = fmtKg(e.sets[j].kg);
       }
-    if (s.done) {
-      s.pr = L.isPR(S, exOf(e.exId), e, s);
+    if (s.done) { // other sets' badges move too; they redraw on the next tap, so typing isn't interrupted
+      L.markPRs(S, exOf(e.exId));
       const b = document.querySelector(`button[data-act=tick][data-i="${d.i}"][data-j="${d.j}"]`);
       if (b) { b.className = 'tick ' + (s.pr ? 'pr' : 'on'); b.textContent = s.pr ? 'PR' : '✓'; }
     }
@@ -630,8 +639,7 @@ const FIELD = {
   pset: (d, t) => {
     const e = S.workouts.find(w => w.id === d.w).entries[+d.i], s = e.sets[+d.j], ex = exOf(e.exId);
     s[d.k] = d.k === 'reps' ? Math.round(num(t.value)) : num(t.value);
-    L.rePR(S, ex);
-    if (S.active) for (const a of S.active.entries) if (a.exId === e.exId) for (const x of a.sets) if (x.done) x.pr = L.isPR(S, ex, a, x);
+    L.markPRs(S, ex);
     save();
   },
   cardio: (d, t) => { S.active.entries[+d.i].cardio[d.k] = t.value.trim(); save(); },

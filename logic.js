@@ -38,7 +38,7 @@ L.isPR = (state, ex, entry, set) => {
     if (s === set) break;
     if (L.counted(s, ex) && s.reps > 0) { maxKg = Math.max(maxKg, s.kg); bestE = Math.max(bestE, L.e1rm(s)); }
   }
-  return set.reps > 0 && (set.kg > maxKg || L.e1rm(set) > bestE + 1e-9);
+  return L.counted(set, ex) && set.reps > 0 && (set.kg > maxKg || L.e1rm(set) > bestE + 1e-9);
 };
 
 // Re-mark the PR badges of one exercise across its history, oldest first, after a past set was corrected.
@@ -53,6 +53,13 @@ L.rePR = (state, ex) => {
       if (c) { maxKg = Math.max(maxKg, s.kg); bestE = Math.max(bestE, L.e1rm(s)); any = true; }
     }
   }
+};
+
+// After any change that can move a PR (tick, untick, set type, a fixed number, a deleted workout):
+// re-mark the exercise's history, then every ticked set of it in today's workout.
+L.markPRs = (state, ex) => {
+  L.rePR(state, ex);
+  if (state.active) for (const a of state.active.entries) if (a.exId === ex.id) for (const x of a.sets) x.pr = x.done && L.isPR(state, ex, a, x);
 };
 
 // The set to do next: the first open set in the exercise ticked last, else in the ones after it, then before it.
@@ -150,7 +157,7 @@ L.weekCounts = (workouts, now) => {
 // Exercise search. Every word typed must start a word of the name or of a nickname ("rdl", "lat pull"; "row" skips "narrow").
 // Yours come first. A library row that is already yours (its name or a nickname is your exercise's name) is left out,
 // and lends yours its nicknames, so "rdl" finds your "Romanian deadlift".
-// lib rows: [name, muscle, equipment, perDb, "nick|nick"]. Returns { mine: [exercise], lib: [{ r, nick }] }, best first.
+// lib rows: [name, muscle, equipment, type 0/1 per dumbbell/2 cardio, "nick|nick"]. Returns { mine: [exercise], lib: [{ r, nick }] }, best first.
 L.words = s => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 L.find = (query, mine, lib) => {
   const q = L.words(query), out = { mine: [], lib: [] };

@@ -145,6 +145,21 @@ hist.workouts[1].entries[0].sets[0].kg = 60;
 L.rePR(hist, bench);
 assert.deepStrictEqual(hist.workouts.map(w => w.entries[0].sets.map(x => x.pr)), [[false], [false], [false, true]]); // warm-up 70 doesn't count
 
+// today's badges move when an earlier set changes: last time 60x8, today 62.5x8 is a PR until set 1 is fixed to 65
+const today = { exercises: [bench], workouts: [wk(1000, [set(60, 8)])], active: { entries: [{ exId: 'b', sets: [set(60, 8), set(62.5, 8), { kg: 70, reps: 8, tag: 'work', done: false }] }] } };
+const ts = today.active.entries[0].sets;
+L.markPRs(today, bench);
+assert.deepStrictEqual(ts.map(x => x.pr), [false, true, false]);
+ts[0].kg = 65; L.markPRs(today, bench);
+assert.deepStrictEqual(ts.map(x => x.pr), [true, false, false]);
+ts[0].tag = 'warm'; L.markPRs(today, bench); // a warm-up doesn't count, so 62.5 is the PR again
+assert.deepStrictEqual(ts.map(x => x.pr), [false, true, false]);
+// deleting a past workout: the typo 100x8 goes, so Friday's 62.5x8 becomes the PR
+const del = { exercises: [bench], workouts: [wk(1000, [set(60, 8)]), wk(2000, [set(100, 8)]), wk(3000, [set(62.5, 8)])], active: null };
+L.markPRs(del, bench);
+del.workouts.splice(1, 1); L.markPRs(del, bench);
+assert.deepStrictEqual(del.workouts.map(w => w.entries[0].sets[0].pr), [false, true]);
+
 // up next: open set in the exercise ticked last, then the ones after it, wrapping round; cardio skipped
 const nx = [{ sets: [set(60, 8), open] }, { cardio: {}, sets: [] }, { sets: [open] }];
 assert.deepStrictEqual(L.nextSet(nx, 0), { i: 0, j: 1 });
@@ -168,8 +183,12 @@ assert.deepStrictEqual([f2.mine.map(e => e.id), f2.lib.map(x => x.r[0])], [['l']
 assert.deepStrictEqual(L.find('  ', mineEx, lib), { mine: [], lib: [] });
 assert.deepStrictEqual(L.find('ROMANIAN', [], lib).lib.map(x => x.nick), ['', '']); // name matches beat nicknames, shorter first
 const LIB = require('./lib.js');
-assert.ok(LIB.length > 600 && LIB.every(r => r.length === 5 && r[0] && typeof r[4] === 'string'));
+assert.ok(LIB.length > 600 && LIB.every(r => r.length === 5 && r[0] && [0, 1, 2].includes(r[3]) && typeof r[4] === 'string'));
 assert.strictEqual(new Set(LIB.map(r => r[0].toLowerCase())).size, LIB.length);
+// library type: cardio machines are cardio; per dumbbell only with a dumbbell in each hand or one side at a time
+const type = n => LIB.find(r => r[0] === n)[3];
+assert.deepStrictEqual(['Elliptical', 'Treadmill run', 'Assault bike'].map(type), [2, 2, 2]);
+assert.deepStrictEqual(['Dumbbell bench press', 'Dumbbell single arm row', 'Dumbbell Russian twist', 'Close-grip push-up off a dumbbell'].map(type), [1, 1, 0, 0]);
 const fresh = L.fresh();
 assert.ok(L.find('rdl', fresh.exercises, LIB).mine.some(e => e.name === 'Romanian deadlift'));
 assert.ok(!L.find('bench press', fresh.exercises, LIB).lib.some(x => x.r[0] === 'Barbell bench press')); // starter Bench press owns it
