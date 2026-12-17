@@ -59,6 +59,11 @@ label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
 .bars i.on{background:var(--blue);height:36px}
 .list-item{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-top:1px solid var(--line);cursor:pointer}
 .list-item:first-child{border-top:0}
+.hits{margin:6px 0 8px;padding:2px 16px}
+.hits .list-item{padding:11px 0}
+.plus{color:var(--blue);font-size:18px;padding-left:12px}
+#find{scroll-margin-top:44px}
+.m a{color:var(--blue)}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(5,8,11,.92);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mute);font-size:13px;min-height:56px}
 nav button.on{color:var(--blue)}
@@ -101,6 +106,7 @@ svg text{fill:var(--mute);font:11px var(--mono)}
 <input type="file" id="restoreFile" hidden>
 <input type="file" id="photoFile" accept="image/*" capture="environment" hidden>
 <script src="logic.js"></script>
+<script src="lib.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

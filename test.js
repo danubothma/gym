@@ -137,6 +137,43 @@ const ph = { workouts: [{ entries: [{ exId: 't', sets: [], cardio: { photo: 'p_1
 assert.deepStrictEqual(L.photos(ph).map(c => c.photo), ['p_1', 'data:x']);
 assert.deepStrictEqual(L.photos({ workouts: [], active: null }), []);
 
+// correcting a typo in a past workout moves the PR badges to where they belong
+const hist = { exercises: [bench], workouts: [wk(1000, [set(60, 8)]), wk(2000, [set(100, 8)]), wk(3000, [set(70, 5, 'warm'), set(62.5, 8)])] };
+L.rePR(hist, bench);
+assert.deepStrictEqual(hist.workouts.map(w => w.entries[0].sets.map(x => x.pr)), [[false], [true], [false, false]]);
+hist.workouts[1].entries[0].sets[0].kg = 60;
+L.rePR(hist, bench);
+assert.deepStrictEqual(hist.workouts.map(w => w.entries[0].sets.map(x => x.pr)), [[false], [false], [false, true]]); // warm-up 70 doesn't count
+
+// up next: open set in the exercise ticked last, then the ones after it, wrapping round; cardio skipped
+const nx = [{ sets: [set(60, 8), open] }, { cardio: {}, sets: [] }, { sets: [open] }];
+assert.deepStrictEqual(L.nextSet(nx, 0), { i: 0, j: 1 });
+assert.deepStrictEqual(L.nextSet(nx, 1), { i: 2, j: 0 });
+nx[2].sets = [set(60, 8)];
+assert.deepStrictEqual(L.nextSet(nx, 2), { i: 0, j: 1 });
+nx[0].sets[1] = set(60, 8);
+assert.strictEqual(L.nextSet(nx, 0), null);
+
+// exercise search: word starts, yours first, a library row you already have is hidden and lends you its nicknames
+const lib = [['Barbell Romanian deadlift', 'Hamstrings', 'barbell', 0, 'Romanian deadlift|RDL'],
+  ['Kettlebell Romanian deadlift', 'Glutes', 'kettlebell', 0, 'KB RDL'], ['Narrow pulldown', 'Back', 'cable', 0, 'Narrow lat pulldown'],
+  ['Lat pulldown', 'Back', 'cable', 0, ''], ['Band row', 'Back', 'band', 0, ''], ['Rowing machine sprint', 'Back', 'machine', 0, '']];
+const mineEx = [{ id: 'r', name: 'Romanian deadlift' }, { id: 'l', name: 'Lat pulldown' }];
+const f1 = L.find('rdl', mineEx, lib);
+assert.deepStrictEqual(f1.mine.map(e => e.id), ['r']);
+assert.deepStrictEqual(f1.lib.map(x => [x.r[0], x.nick]), [['Kettlebell Romanian deadlift', 'KB RDL']]);
+assert.deepStrictEqual(L.find('row', [], lib).lib.map(x => x.r[0]), ['Band row', 'Rowing machine sprint']); // not "Narrow"
+const f2 = L.find('lat pull', mineEx, lib);
+assert.deepStrictEqual([f2.mine.map(e => e.id), f2.lib.map(x => x.r[0])], [['l'], ['Narrow pulldown']]); // own Lat pulldown hidden
+assert.deepStrictEqual(L.find('  ', mineEx, lib), { mine: [], lib: [] });
+assert.deepStrictEqual(L.find('ROMANIAN', [], lib).lib.map(x => x.nick), ['', '']); // name matches beat nicknames, shorter first
+const LIB = require('./lib.js');
+assert.ok(LIB.length > 600 && LIB.every(r => r.length === 5 && r[0] && typeof r[4] === 'string'));
+assert.strictEqual(new Set(LIB.map(r => r[0].toLowerCase())).size, LIB.length);
+const fresh = L.fresh();
+assert.ok(L.find('rdl', fresh.exercises, LIB).mine.some(e => e.name === 'Romanian deadlift'));
+assert.ok(!L.find('bench press', fresh.exercises, LIB).lib.some(x => x.r[0] === 'Barbell bench press')); // starter Bench press owns it
+
 // restore guard
 assert.ok(L.validate(L.fresh()));
 assert.ok(!L.validate({ exercises: [] }));

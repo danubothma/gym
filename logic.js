@@ -147,6 +147,38 @@ L.weekCounts = (workouts, now) => {
   return out;
 };
 
+// Exercise search. Every word typed must start a word of the name or of a nickname ("rdl", "lat pull"; "row" skips "narrow").
+// Yours come first. A library row that is already yours (its name or a nickname is your exercise's name) is left out,
+// and lends yours its nicknames, so "rdl" finds your "Romanian deadlift".
+// lib rows: [name, muscle, equipment, perDb, "nick|nick"]. Returns { mine: [exercise], lib: [{ r, nick }] }, best first.
+L.words = s => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+L.find = (query, mine, lib) => {
+  const q = L.words(query), out = { mine: [], lib: [] };
+  if (!q.length) return out;
+  const names = r => [r[0], ...r[4].split('|').filter(Boolean)];
+  const hit = ns => ns.findIndex(n => { const ws = L.words(n); return q.every(t => ws.some(w => w.startsWith(t))); });
+  const byName = new Map();
+  for (const r of lib) for (const n of names(r)) if (!byName.has(n.toLowerCase())) byName.set(n.toLowerCase(), r);
+  const owned = new Set(), m = [];
+  for (const e of mine) {
+    const r = byName.get(e.name.toLowerCase());
+    if (r) owned.add(r);
+    const k = hit([e.name, ...(r ? names(r) : [])]);
+    if (k >= 0) m.push({ e, k: k ? 1 : 0 });
+  }
+  const l = [];
+  for (const r of lib) {
+    if (owned.has(r)) continue;
+    const ns = names(r), k = hit(ns);
+    if (k >= 0) l.push({ r, nick: k ? ns[k] : '', k: k ? 1 : 0 });
+  }
+  // A name match beats a nickname match; then the shorter (plainer) name first.
+  const by = f => (a, b) => a.k - b.k || f(a).length - f(b).length || f(a).localeCompare(f(b));
+  out.mine = m.sort(by(x => x.e.name)).map(x => x.e);
+  out.lib = l.sort(by(x => x.r[0])).map(({ r, nick }) => ({ r, nick }));
+  return out;
+};
+
 // Restore guard: reject anything that isn't one of our backups.
 L.validate = s => !!s && Array.isArray(s.exercises) && Array.isArray(s.routines) && Array.isArray(s.workouts)
   && s.exercises.every(e => e && typeof e.id === 'string' && typeof e.name === 'string');

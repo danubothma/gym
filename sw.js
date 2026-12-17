@@ -1,7 +1,7 @@
 // Offline: the app runs from one saved set of files.
 // Bump CACHE on every upload: phones then fetch the whole new set in one go, never a mix.
-const CACHE = 'gym-v7';
-const FILES = ['./', 'index.html', 'app.js', 'logic.js', 'manifest.json', 'icon-180.png', 'icon-512.png'];
+const CACHE = 'gym-v8';
+const FILES = ['./', 'index.html', 'app.js', 'logic.js', 'lib.js', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   // cache: 'reload' skips the browser's own 10-minute cache, so an update never saves stale files

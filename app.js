@@ -154,7 +154,7 @@ const SCREENS = {
       }
       h += `</div>`;
     });
-    h += `<label>Add exercise</label><select data-f="addItem" data-id="${r.id}">${exOptions('Choose an exercise…')}</select>`;
+    h += finder('item', r.id);
     return h;
   },
 
@@ -213,7 +213,7 @@ const SCREENS = {
       }
       h += (newFor === ei ? newExForm('Add and swap') : `<div class="row" style="margin-top:10px"><select class="sm grow" style="min-height:36px" data-f="swap" data-i="${ei}">${exOptions('Swap for…', true)}</select><button class="sm danger" data-act="delEntry" data-i="${ei}">Remove</button></div>`) + `</div>`;
     });
-    h += newFor === -1 ? newExForm('Add') : `<label>Add exercise</label><select data-f="addEntry">${exOptions('Choose an exercise…', true)}</select>`;
+    h += newFor === -1 ? newExForm('Add') : finder('entry');
     h += `<div style="margin-top:20px"><button class="pri" data-act="finish">Finish workout</button></div>
       <div style="text-align:center;margin-top:8px"><button class="ghost danger" data-act="discard">Discard workout</button></div><div style="height:90px"></div>`;
     return h;
@@ -278,7 +278,8 @@ const SCREENS = {
       h += `<p class="m" style="margin:18px 0 8px">${label.toLowerCase()} (${list.length})</p><div class="card">${list.map(e => `<div class="list-item" data-act="go" data-v="ex" data-id="${e.id}"><span>${esc(e.name)}</span><span class="m">›</span></div>`).join('')}</div>`;
     }
     h += `<p class="m" style="margin:18px 0 8px">backup</p><div class="card"><p class="m" style="margin:0 0 10px">last backup: ${S.lastBackup ? esc(day(S.lastBackup)) : 'never'}</p>
-      <div class="grid2"><button data-act="backup">Back up now</button><button data-act="restore">Restore</button></div></div>`;
+      <div class="grid2"><button data-act="backup">Back up now</button><button data-act="restore">Restore</button></div></div>
+      <p class="m" style="text-align:center;margin:18px 0 0">Exercise search data by <a href="https://movekit.com" rel="noopener">MoveKit</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener nofollow">CC BY 4.0</a>.</p>`;
     return h;
   },
 
@@ -314,6 +315,25 @@ const newExForm = label => `<div class="card" style="margin:10px 0 0;background:
   <div class="row" style="margin-top:8px"><select id="nxKind" style="width:auto"><option value="strength">Strength</option><option value="cardio">Cardio</option></select>
   <label class="row" style="margin:0;color:#eef2f5"><input type="checkbox" id="nxDb" style="width:22px;min-height:22px"> per dumbbell</label></div>
   <div class="grid2" style="margin-top:8px"><button data-act="newCancel">Cancel</button><button class="pri" data-act="newSave">${label}</button></div></div>`;
+
+// "Add exercise": type to search your exercises and the library (lib.js); matches show under the box.
+const finder = (to, rid = '') => `<label>Add exercise</label><input id="find" data-to="${to}" data-id="${rid}" placeholder="Search, like rdl or lat pull" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><div id="hits"></div>`;
+function showHits(t) {
+  const q = t.value.trim(), f = L.find(q, S.exercises, LIB), box = $('hits');
+  const mine = f.mine.slice(0, 6), lib = f.lib.slice(0, 6 - mine.length), more = f.mine.length + f.lib.length - mine.length - lib.length;
+  const row = (src, k, name, sub) => `<div class="list-item" data-act="pick" data-src="${src}" data-k="${k}"><div>${esc(name)}<div class="m">${esc(sub)}</div></div><span class="plus">+</span></div>`;
+  const last = e => {
+    if (e.kind === 'cardio') return 'yours · cardio';
+    const h = L.history(S, e.id)[0], s = h && h.e.sets.find(x => x.tag !== 'warm');
+    return s ? `yours · last ${fmtSet(s)}` : 'yours';
+  };
+  let h = mine.map(e => row('mine', e.id, e.name, last(e))).join('')
+    + lib.map(({ r, nick }) => row('lib', LIB.indexOf(r), r[0], [r[1], r[2], nick && `“${nick}”`].filter(Boolean).join(' · '))).join('');
+  if (q && t.dataset.to === 'entry') h += `<div class="list-item" data-act="pick" data-src="new"><span class="plus" style="padding:0">+ New exercise “${esc(q)}”</span></div>`;
+  else if (q && !h) h = `<p class="m" style="margin:12px 0">No match. Add it on the Exercises tab.</p>`;
+  box.innerHTML = h ? `<div class="card hits">${h}</div>${more > 0 ? `<p class="m" style="margin:0 0 8px">${more} more · keep typing to narrow</p>` : ''}` : '';
+}
+const addItem = (rid, ex) => R(rid).items.push({ exId: ex.id, sets: ex.kind === 'cardio' ? 0 : 3, repMin: 8, repMax: 12, rest: ex.rest || L.DEFAULT_REST, warmups: [] });
 
 function summary(e) {
   if (e.cardio) {
@@ -564,6 +584,19 @@ const ACT = {
     newFor = null; save(); render();
   },
   newCancel() { newFor = null; render(); },
+  // A search match: yours, a library one (joins your exercises first), or the new-exercise form with the typed name.
+  pick(d) {
+    const t = $('find'), q = t.value.trim();
+    if (d.src === 'new') {
+      newFor = -1; render();
+      const nx = $('nxName'); nx.value = q; nx.focus();
+      return;
+    }
+    let ex = exOf(d.k);
+    if (d.src === 'lib') { const r = LIB[+d.k]; ex = makeExercise(r[0], 'strength', !!r[3]); if (!ex) return; }
+    if (t.dataset.to === 'item') addItem(t.dataset.id, ex); else S.active.entries.push(entryFor(ex.id, {}));
+    save(); render();
+  },
   delExercise(d) { if (confirm('Delete this exercise?')) { S.exercises = S.exercises.filter(e => e.id !== d.id); save(); go('exercises'); } },
   backup,
   restore: () => $('restoreFile').click(),
@@ -578,12 +611,6 @@ const FIELD = {
     save();
   },
   warm: (d, t) => { R(d.id).items[+d.i].warmups[+d.j][d.k] = Math.round(num(t.value)); save(); },
-  addItem: (d, t) => {
-    if (!t.value) return;
-    const ex = exOf(t.value);
-    R(d.id).items.push({ exId: ex.id, sets: ex.kind === 'cardio' ? 0 : 3, repMin: 8, repMax: 12, rest: ex.rest || L.DEFAULT_REST, warmups: [] });
-    save(); render();
-  },
   set: (d, t) => {
     const e = S.active.entries[+d.i], s = e.sets[+d.j], old = s[d.k];
     s[d.k] = d.k === 'reps' ? Math.round(num(t.value)) : num(t.value);
@@ -613,10 +640,6 @@ const FIELD = {
     if (t.value === 'new') { newFor = +d.i; render(); }
     else if (t.value) { swapTo(+d.i, t.value); save(); render(); }
   },
-  addEntry: (d, t) => {
-    if (t.value === 'new') { newFor = -1; render(); }
-    else if (t.value) { S.active.entries.push(entryFor(t.value, {})); save(); render(); }
-  },
   note: (d, t) => { S.exercises.find(e => e.id === d.id).note = t.value.trim(); save(); },
   exName: (d, t) => {
     const v = t.value.trim(), ex = S.exercises.find(e => e.id === d.id);
@@ -634,10 +657,16 @@ document.addEventListener('click', e => {
   ACT[t.dataset.act](t.dataset, t);
 });
 const onField = e => { const t = e.target; if (t.dataset && FIELD[t.dataset.f]) FIELD[t.dataset.f](t.dataset, t); };
-document.addEventListener('input', e => { if (e.target.classList.contains('num')) onField(e); });
+document.addEventListener('input', e => { if (e.target.id === 'find') showHits(e.target); else if (e.target.classList.contains('num')) onField(e); });
 document.addEventListener('change', e => { if (!e.target.classList.contains('num')) onField(e); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'find') { e.preventDefault(); document.querySelector('#hits .list-item')?.click(); } });
 // Tapping a number box selects it, so typing replaces the value instead of adding to it.
-document.addEventListener('focusin', e => { const t = e.target; if (t.classList.contains('num')) setTimeout(() => t.setSelectionRange(0, t.value.length), 0); });
+// The search box rolls up to the top once the keyboard is out, so its matches show above the keyboard.
+document.addEventListener('focusin', e => {
+  const t = e.target;
+  if (t.classList.contains('num')) setTimeout(() => t.setSelectionRange(0, t.value.length), 0);
+  if (t.id === 'find') setTimeout(() => t.scrollIntoView({ block: 'start', behavior: 'smooth' }), 350);
+});
 
 // ---------- boot ----------
 (async () => {
